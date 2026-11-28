@@ -27,26 +27,36 @@
         --muted: #5c6d6c;
         --accent: #34656d;
         --accent-ink: #faf8f1;
-        --hover: #eeeae0;
-        --card: rgba(250, 248, 241, 0.78);
+        --hover: rgba(51, 68, 67, 0.07);
+        --surface: rgba(255, 253, 248, 0.86);
+        --frame: rgba(255, 253, 248, 0.72);
+        --tray: rgba(51, 68, 67, 0.055);
+        --tab-active: #1f2f2f;
+        --tab-active-ink: #faf8f1;
         --line: rgba(51, 68, 67, 0.12);
-        --shadow: 0 1px 2px rgba(24, 38, 38, 0.05), 0 18px 46px rgba(24, 38, 38, 0.08);
-        --selection: #faeab1;
-        --selection-ink: #334443;
+        --line-soft: rgba(51, 68, 67, 0.09);
+        --glow: rgba(52, 101, 109, 0.05);
+        --shadow: 0 2px 6px rgba(24, 38, 38, 0.05), 0 22px 54px rgba(24, 38, 38, 0.1);
+        --dock-shadow: 0 1px 2px rgba(24, 38, 38, 0.04), 0 8px 24px rgba(24, 38, 38, 0.06);
       }
       @media (prefers-color-scheme: dark) {
         html {
           --paper: #1c2929;
           --ink: #faf8f1;
-          --muted: #b6c5c2;
+          --muted: #b0c0bd;
           --accent: #a2cccd;
           --accent-ink: #162222;
-          --hover: #293b3b;
-          --card: rgba(34, 49, 49, 0.78);
+          --hover: rgba(250, 248, 241, 0.075);
+          --surface: rgba(250, 248, 241, 0.045);
+          --frame: rgba(250, 248, 241, 0.038);
+          --tray: rgba(250, 248, 241, 0.05);
+          --tab-active: #f4eedf;
+          --tab-active-ink: #162222;
           --line: rgba(250, 248, 241, 0.13);
-          --shadow: 0 2px 6px rgba(0, 0, 0, 0.25), 0 22px 54px rgba(0, 0, 0, 0.32);
-          --selection: #334443;
-          --selection-ink: #faeab1;
+          --line-soft: rgba(250, 248, 241, 0.1);
+          --glow: rgba(162, 204, 205, 0.085);
+          --shadow: 0 4px 12px rgba(0, 0, 0, 0.28), 0 28px 68px rgba(0, 0, 0, 0.4);
+          --dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 10px 28px rgba(0, 0, 0, 0.24);
         }
       }
       body {
@@ -57,13 +67,21 @@
         color: var(--ink);
         font: 17px/1.5 "Söhne", Geist, sans-serif;
         -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
       }
       body::before {
         content: '';
         position: absolute;
         inset: 0;
         background: url('paper.png') repeat;
-        opacity: 0.18;
+        opacity: 0.16;
+        pointer-events: none;
+      }
+      body::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(880px 460px at 50% 0%, var(--glow), transparent 68%);
         pointer-events: none;
       }
       body > canvas {
@@ -74,57 +92,127 @@
         touch-action: none;
         cursor: crosshair;
       }
+      .topbar {
+        position: relative;
+        z-index: 1;
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 24px 32px 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        pointer-events: none;
+      }
+      .brand {
+        pointer-events: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 4px;
+        color: var(--ink);
+        text-decoration: none;
+        font: 520 15.5px/1 "Söhne", Geist, sans-serif;
+        letter-spacing: -0.02em;
+      }
+      .brand-mark {
+        width: 24px;
+        height: 20px;
+        background: var(--accent);
+        -webkit-mask: url('beside.png') center / contain no-repeat;
+        mask: url('beside.png') center / contain no-repeat;
+        flex: none;
+      }
+      .dock {
+        pointer-events: auto;
+        display: inline-flex;
+        align-items: center;
+        padding: 4px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        box-shadow: var(--dock-shadow);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+      }
+      .dock-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 36px;
+        padding: 0 13px;
+        border-radius: 8px;
+        color: var(--muted);
+        text-decoration: none;
+        font: 480 13.8px/1 "Söhne", Geist, sans-serif;
+        white-space: nowrap;
+        transition: color 140ms ease, background 140ms ease;
+      }
+      .dock-item svg {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        opacity: 0.78;
+        transition: opacity 140ms ease;
+      }
+      .dock-item:hover {
+        color: var(--ink);
+        background: var(--hover);
+      }
+      .dock-item:hover svg {
+        opacity: 1;
+      }
+      .dock-sep {
+        width: 1px;
+        height: 16px;
+        background: var(--line);
+        flex: none;
+      }
       main {
         position: relative;
-        min-height: 100svh;
-        display: grid;
-        place-content: center;
-        justify-items: center;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
         pointer-events: none;
-        padding: clamp(64px, 9svh, 104px) 24px 56px;
+        padding: clamp(44px, 7svh, 72px) 24px 48px;
         text-align: center;
       }
       .signature {
-        width: 48px;
-        height: 40px;
+        width: 44px;
+        height: 36px;
         background: var(--accent);
         -webkit-mask: url('beside.png') center / contain no-repeat;
         mask: url('beside.png') center / contain no-repeat;
       }
       h1 {
-        font: 450 clamp(50px, 6vw, 74px)/1 Newsreader, Georgia, serif;
-        letter-spacing: -0.045em;
-        margin: 6px 0 0;
+        font: 430 clamp(52px, 6.2vw, 74px)/0.98 Newsreader, Georgia, serif;
+        letter-spacing: -0.042em;
+        margin: 10px 0 0;
       }
       .tagline {
-        margin: 18px 0 32px;
-        max-width: 37rem;
+        margin: 20px 0 34px;
+        max-width: 36rem;
         font-size: 18px;
         line-height: 1.58;
-        color: var(--ink);
+        color: var(--muted);
         text-wrap: balance;
-      }
-      .actions {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 18px;
       }
       .cta {
         pointer-events: auto;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 8px;
-        padding: 13px 28px;
+        gap: 9px;
+        padding: 0 28px;
         min-height: 48px;
         border-radius: 999px;
         background: var(--accent);
         color: var(--accent-ink);
         text-decoration: none;
-        font: 500 15.5px/1 "Söhne", Geist, sans-serif;
+        font: 540 15.2px/1 "Söhne", Geist, sans-serif;
         letter-spacing: -0.01em;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px color-mix(in srgb, var(--accent) 24%, transparent);
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 10px 28px color-mix(in srgb, var(--accent) 22%, transparent);
         transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
       }
       .cta svg {
@@ -135,89 +223,64 @@
       .cta:hover {
         filter: brightness(1.06);
         transform: translateY(-1px);
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1), 0 10px 28px color-mix(in srgb, var(--accent) 30%, transparent);
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.4) inset, 0 14px 32px color-mix(in srgb, var(--accent) 28%, transparent);
       }
       .cta:active {
         transform: translateY(0);
       }
-      .links {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        align-items: center;
-        gap: 4px 10px;
-      }
-      .resource {
-        pointer-events: auto;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 7px 12px;
-        min-height: 36px;
-        border-radius: 8px;
-        color: var(--muted);
-        text-decoration: none;
-        font: 480 14px/1 "Söhne", Geist, sans-serif;
-        transition: color 140ms ease, background 140ms ease;
-      }
-      .resource svg {
-        width: 15px;
-        height: 15px;
-        flex: none;
-        opacity: 0.78;
-        transition: opacity 140ms ease;
-      }
-      .resource span {
-        text-decoration: underline;
-        text-decoration-color: color-mix(in srgb, currentColor 28%, transparent);
-        text-underline-offset: 3px;
-        transition: text-decoration-color 140ms ease;
-      }
-      .resource:hover {
-        color: var(--ink);
-        background: var(--hover);
-      }
-      .resource:hover svg {
-        opacity: 1;
-      }
-      .resource:hover span {
-        text-decoration-color: currentColor;
-      }
-      #demo { width: min(820px, calc(100vw - 40px)); margin: 64px 0 0; pointer-events: auto; touch-action: pan-y; }
+      #demo { width: min(860px, calc(100vw - 40px)); margin: 56px 0 0; pointer-events: auto; touch-action: pan-y; }
       .picker {
-        display: flex; align-items: center; gap: 4px; width: max-content;
-        max-width: 100%; margin: 0 auto 16px; overflow-x: auto;
-        scrollbar-width: none; overscroll-behavior-x: contain;
+        display: inline-flex; align-items: center; gap: 3px;
+        max-width: 100%; margin: 0 auto 18px; padding: 4px;
+        border-radius: 999px;
+        background: var(--tray);
+        border: 1px solid var(--line-soft);
+        overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
       }
       .picker::-webkit-scrollbar { display: none; }
       [role="tab"] {
         display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
-        min-height: 44px; white-space: nowrap; padding: 8px 12px;
-        border: 0; border-radius: 7px; cursor: pointer; background: transparent;
-        color: inherit; font: 500 15px/1.25 "Söhne", Geist, sans-serif;
+        min-height: 44px; white-space: nowrap; padding: 8px 18px;
+        border: 0; border-radius: 999px; cursor: pointer; background: transparent;
+        color: var(--muted); font: 500 14.5px/1.2 "Söhne", Geist, sans-serif;
+        transition: color 140ms ease, background 140ms ease;
       }
-      @media (max-width: 380px) {
-        [role="tab"] { padding: 8px 8px; font-size: 14px; }
+      @media (max-width: 420px) {
+        .picker { padding: 3px; gap: 1px; }
+        [role="tab"] { padding: 8px 10px; font-size: 13.5px; }
       }
-      [role="tab"]:hover { background: var(--hover); }
-      [role="tab"][aria-selected="true"] { background: var(--selection); color: var(--selection-ink); }
+      [role="tab"]:hover { color: var(--ink); background: var(--hover); }
+      [role="tab"][aria-selected="true"] {
+        background: var(--tab-active);
+        color: var(--tab-active-ink);
+      }
       .picker [role="tab"]:focus-visible { outline-offset: -3px; }
       :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
       figure { margin: 0; }
       noscript a { display: inline; padding: 0; font: inherit; color: inherit; }
       [hidden] { display: none !important; }
-      .player { position: relative; border-radius: 12px; box-shadow: var(--shadow); }
-      video, .cover img, .direct-recording { display: block; width: 100%; height: auto; aspect-ratio: auto var(--film-ratio, 16 / 10); object-fit: contain; border-radius: 12px; }
+      .player {
+        position: relative;
+        padding: 8px;
+        border-radius: 18px;
+        background: var(--frame);
+        border: 1px solid var(--line);
+        box-shadow: var(--shadow);
+      }
+      video, .cover img, .direct-recording { display: block; width: 100%; height: auto; aspect-ratio: auto var(--film-ratio, 16 / 10); object-fit: contain; border-radius: 11px; }
       video { background: #263433; }
       .cover img { height: auto; }
       .cover {
-        position: absolute; inset: 0; width: 100%; padding: 0; border: 0;
-        background: transparent; border-radius: 10px; cursor: pointer; touch-action: manipulation;
+        position: absolute; inset: 8px; width: calc(100% - 16px); padding: 0; border: 0;
+        background: transparent; border-radius: 11px; cursor: pointer; touch-action: manipulation;
       }
       .cover svg {
-        position: absolute; inset: 0; margin: auto; width: 54px; height: 54px; padding: 14px;
-        border-radius: 50%; background: #1c2929ed; color: #faf8f1;
+        position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; padding: 15px;
+        border-radius: 50%; background: rgba(22, 34, 34, 0.86); color: #faf8f1;
+        border: 1px solid rgba(250, 248, 241, 0.18);
+        transition: transform 140ms ease, background 140ms ease;
       }
+      .cover:hover svg { transform: scale(1.04); background: rgba(22, 34, 34, 0.94); }
       .cover img, .cover svg { pointer-events: none; }
       .cover[aria-busy="true"] svg { color: transparent; }
       .cover[aria-busy="true"]::after {
@@ -229,7 +292,7 @@
       @media (prefers-reduced-motion: reduce) { .cover[aria-busy="true"]::after { animation: none; } }
       .player-message { margin: 10px auto 0; font-size: 14px; }
       .player-message a { display: inline; padding: 0; font: inherit; color: inherit; }
-      .film { border-radius: 10px; overflow: hidden; background: #1c2929; color: #faf8f1; }
+      .film { border-radius: 11px; overflow: hidden; background: #1c2929; color: #faf8f1; }
       .film-screen { position: relative; }
       .film canvas { display: block; width: 100%; height: auto; }
       .transport { display: flex; align-items: center; gap: 4px; padding: 0 4px; }
@@ -248,46 +311,65 @@
       .cinema[open] { display: grid; align-items: center; }
       .cinema::backdrop { background: #142120; }
       .cinema .film canvas { max-height: calc(100dvh - 52px); object-fit: contain; }
-      figcaption { margin: 18px auto 0; max-width: 38rem; font-size: 15px; line-height: 1.55; color: var(--muted); text-wrap: balance; }
+      figcaption { margin: 18px auto 0; max-width: 38rem; font-size: 14.8px; line-height: 1.56; color: var(--muted); text-wrap: balance; }
       .highlights {
-        width: min(820px, calc(100vw - 40px));
-        margin: 72px 0 0;
+        width: min(860px, calc(100vw - 40px));
+        margin: 68px 0 0;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 20px;
+        border-top: 1px solid var(--line);
         text-align: left;
         pointer-events: auto;
         touch-action: pan-y;
       }
-      @media (max-width: 640px) {
-        #demo { margin-top: 44px; }
-        .highlights { grid-template-columns: 1fr; margin-top: 52px; gap: 14px; }
-        .highlights article { padding: 20px 22px 22px; }
-      }
       .highlights article {
-        padding: 24px 26px 26px;
-        border-radius: 14px;
-        background: var(--card);
-        border: 1px solid var(--line);
-        backdrop-filter: blur(4px);
+        padding: 30px 34px 30px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .highlights article:nth-child(even) {
+        padding-left: 36px;
+        padding-right: 0;
+        border-left: 1px solid var(--line);
+      }
+      .highlight-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 9px;
+      }
+      .highlight-head svg {
+        width: 16px;
+        height: 16px;
+        color: var(--accent);
+        opacity: 0.9;
+        flex: none;
       }
       .highlights h2 {
-        margin: 0 0 8px;
-        font: 550 15.5px/1.3 "Söhne", Geist, sans-serif;
+        margin: 0;
+        font: 530 16px/1.25 "Söhne", Geist, sans-serif;
         color: var(--ink);
-        letter-spacing: -0.01em;
+        letter-spacing: -0.015em;
       }
       .highlights p {
         margin: 0;
         font-size: 14.5px;
-        line-height: 1.6;
+        line-height: 1.62;
         color: var(--muted);
         text-wrap: pretty;
       }
+      .sym {
+        font-family: -apple-system, BlinkMacSystemFont, "Söhne", Geist, sans-serif;
+        font-weight: 500;
+      }
       footer {
-        margin: 64px 0 8px;
-        display: grid;
-        gap: 8px;
+        width: min(860px, calc(100vw - 40px));
+        margin: 22px 0 0;
+        padding: 18px 0 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 24px;
+        flex-wrap: wrap;
         font-size: 12.5px;
         color: var(--muted);
         letter-spacing: 0.01em;
@@ -296,19 +378,39 @@
         margin: 0;
       }
       .colophon {
-        font-size: 11.5px;
-        opacity: 0.78;
+        opacity: 0.84;
       }
       .colophon a {
         pointer-events: auto;
-        color: inherit;
+        color: var(--ink);
         text-decoration: none;
-        border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-        transition: color 140ms ease, border-color 140ms ease;
+        border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+        transition: border-color 140ms ease;
       }
       .colophon a:hover {
-        color: var(--ink);
         border-bottom-color: currentColor;
+      }
+      @media (max-width: 640px) {
+        .topbar {
+          padding: 16px 16px 0;
+          justify-content: center;
+        }
+        .brand { display: none; }
+        .dock { padding: 3px; }
+        .dock-item { padding: 0 10px; font-size: 13px; min-height: 34px; }
+        .dock-item svg { width: 13px; height: 13px; }
+        main { padding: 34px 18px 40px; }
+        #demo { margin-top: 40px; }
+        .player { padding: 5px; border-radius: 14px; }
+        video, .cover img, .direct-recording, .film { border-radius: 9px; }
+        .cover { inset: 5px; width: calc(100% - 10px); border-radius: 9px; }
+        .highlights { grid-template-columns: 1fr; margin-top: 48px; }
+        .highlights article,
+        .highlights article:nth-child(even) {
+          padding: 22px 0;
+          border-left: 0;
+        }
+        footer { justify-content: center; text-align: center; }
       }
       #clear-ink {
         position: fixed;
@@ -321,11 +423,12 @@
         padding: 7px 12px;
         border-radius: 999px;
         border: 1px solid var(--line);
-        background: var(--card);
+        background: var(--surface);
         color: var(--muted);
         font: 500 12.5px/1 "Söhne", Geist, sans-serif;
         cursor: pointer;
-        backdrop-filter: blur(6px);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         transition: color 140ms ease, background 140ms ease;
       }
       #clear-ink svg {
@@ -338,7 +441,7 @@
         color: var(--ink);
       }
       @media (max-width: 640px) {
-        #clear-ink { top: 14px; bottom: auto; right: 14px; }
+        #clear-ink { bottom: 14px; right: 14px; }
       }
     </style>
     <noscript><style>.picker, .player, #caption, body > canvas, #clear-ink { display: none; }</style></noscript>
@@ -349,30 +452,36 @@
       <svg class="lucide lucide-eraser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"/><path d="m5.082 11.09 8.828 8.828"/></svg>
       <span>Clear ink</span>
     </button>
+    <header class="topbar">
+      <a class="brand" href="#">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>Beside</span>
+      </a>
+      <nav class="dock" aria-label="Resources">
+        <a class="dock-item" href="https://github.com/pranavdulepet/beside#try-beside">
+          <svg class="lucide lucide-book-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+          <span>Install guide</span>
+        </a>
+        <span class="dock-sep" aria-hidden="true"></span>
+        <a class="dock-item" href="https://github.com/pranavdulepet/beside/blob/main/docs/guide.md#where-your-data-lives">
+          <svg class="lucide lucide-shield-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>Privacy</span>
+        </a>
+        <span class="dock-sep" aria-hidden="true"></span>
+        <a class="dock-item" href="https://github.com/pranavdulepet/beside">
+          <svg class="lucide lucide-github" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+          <span>GitHub</span>
+        </a>
+      </nav>
+    </header>
     <main>
       <span class="signature" aria-hidden="true"></span>
       <h1>Beside</h1>
       <p class="tagline">An assistant for any app on your Mac. It helps when you ask, steps in when useful, and builds personal context over time that you can take anywhere.</p>
-      <div class="actions">
-        <a class="cta" href="https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip" download>
-          <svg class="lucide lucide-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
-          <span>Download for Mac</span>
-        </a>
-        <nav class="links" aria-label="Resources">
-          <a class="resource" href="https://github.com/pranavdulepet/beside#try-beside">
-            <svg class="lucide lucide-book-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
-            <span>Install guide</span>
-          </a>
-          <a class="resource" href="https://github.com/pranavdulepet/beside/blob/main/docs/guide.md#where-your-data-lives">
-            <svg class="lucide lucide-shield-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-            <span>Privacy</span>
-          </a>
-          <a class="resource" href="https://github.com/pranavdulepet/beside">
-            <svg class="lucide lucide-github" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
-            <span>GitHub</span>
-          </a>
-        </nav>
-      </div>
+      <a class="cta" href="https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip" download>
+        <svg class="lucide lucide-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+        <span>Download for Mac</span>
+      </a>
       <section id="demo" aria-label="Beside on a Mac">
         <div class="picker" role="tablist" aria-label="Choose a walkthrough">
           <button id="tab-writing" role="tab" aria-controls="demo-panel" aria-selected="true" data-take="11" data-caption="Check a line in TextEdit against two saved notes, read both passages, and update the sentence.">Writing</button>
@@ -413,19 +522,31 @@
       </section>
       <section class="highlights" aria-label="What Beside does">
         <article>
-          <h2>Finds what you closed</h2>
+          <div class="highlight-head">
+            <svg class="lucide lucide-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <h2>Finds what you closed</h2>
+          </div>
           <p>Searches recent screens, Notes, Mail, and folders you pick so you don’t hunt for something you read earlier.</p>
         </article>
         <article>
-          <h2>Helps in any app</h2>
-          <p>Tap ⌥⇧Space to type, hold to speak, ask where to click on screen, or have a reply read aloud.</p>
+          <div class="highlight-head">
+            <svg class="lucide lucide-command" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></svg>
+            <h2>Helps in any app</h2>
+          </div>
+          <p>Tap <span class="sym">⌥⇧Space</span> to type, hold to speak, ask where to click on screen, or have a reply read aloud.</p>
         </article>
         <article>
-          <h2>Steps in quietly</h2>
+          <div class="highlight-head">
+            <svg class="lucide lucide-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+            <h2>Steps in quietly</h2>
+          </div>
           <p>Spots a related note, an error, or an upcoming meeting when you pause typing, and backs off when you dismiss it.</p>
         </article>
         <article>
-          <h2>Context you own</h2>
+          <div class="highlight-head">
+            <svg class="lucide lucide-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <h2>Context you own</h2>
+          </div>
           <p>Saves what you teach it on your Mac in plain files you can inspect, delete anytime, or share selectively with other tools.</p>
         </article>
       </section>
