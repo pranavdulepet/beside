@@ -80,15 +80,15 @@ test('brushstroke, real local prediction, correction, history and persisted shee
     const rule =
       'For pencil proofing, I always choose uncoated paper over glossy paper.';
     await learned.fill(rule);
-    await page.getByRole('button', {name: 'Keep this sentence'}).click();
+    await page.getByRole('button', {name: 'Keep & test it'}).click();
     await expect(page.getByText(rule, {exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'Return to my notebook'}).click();
     await expect(page.getByRole('button', {name: 'Memory', exact: true})).toHaveAttribute('aria-current', 'page');
     expect((await rpc('state')).firstCorrection.kept).toBe(true);
-    await page.getByRole('button', {name: 'Continue your correction'}).click();
+    await page.getByRole('button', {name: 'Continue correction'}).click();
     await expect(page.getByLabel('Your next decision')).toBeVisible();
     await page.getByRole('button', {name: 'Chat', exact: true}).click();
-    await page.getByRole('button', {name: 'Continue your correction'}).click();
+    await page.getByRole('button', {name: 'Continue correction'}).click();
     await expect(page.getByText(rule, {exact: true})).toBeVisible();
     await page.goto('/');
     await expect(page.getByLabel('Your next decision')).toBeVisible();
@@ -106,19 +106,21 @@ test('brushstroke, real local prediction, correction, history and persisted shee
     expect(hidden.scores).toHaveLength(0);
     await page.reload();
     await page.getByLabel('Your decision').fill('Order uncoated paper.');
-    await page.getByRole('button', {name: 'Open the seal'}).click();
+    await page.getByRole('button', {name: 'Reveal guess'}).click();
     await expect(page.getByText('The sentence Beside read')).toBeVisible();
     expect((await rpc('state')).sealed.guess).toMatch(/uncoated/i);
     await page.screenshot({path: info.outputPath('correction-reveal.png')});
     await page.getByRole('button', {name: 'It matched'}).click();
-    await page.getByRole('button', {name: 'Open the Desk'}).click();
+    await page.getByRole('button', {name: 'Open Chat'}).click();
     await expect(page.getByLabel('Desk sheet')).toBeVisible();
     const completed = await rpc('state');
     expect(completed.entries).toHaveLength(1);
     expect(completed.firstCorrection).toBeNull();
+    await page.getByRole('button', {name: 'Memory', exact: true}).click();
     await page.getByRole('button', {name: 'Teach a correction'}).click();
     await expect(page.getByLabel('Your correction')).toHaveValue('');
     await page.getByRole('button', {name: 'Return to my notebook'}).click();
+    await page.getByRole('button', {name: 'Chat', exact: true}).click();
     await expect(page.getByLabel('Desk sheet')).toBeVisible();
     expect(completed.sources).toHaveLength(0);
     expect(completed.requestedExport).toBeNull();
@@ -127,10 +129,10 @@ test('brushstroke, real local prediction, correction, history and persisted shee
     await page
       .getByLabel('Desk sheet')
       .fill('Should I keep the meeting brief or make it detailed');
-    await page.getByRole('button', {name: 'Seal a guess'}).click();
+    await page.getByRole('button', {name: 'Test Beside’s guess'}).click();
     await page.getByRole('button', {name: 'Open sealed guess'}).click();
     await page.getByLabel('Your decision').fill('Keep it brief.');
-    await page.getByRole('button', {name: 'Break the seal'}).click();
+    await page.getByRole('button', {name: 'Reveal guess'}).click();
     await expect(page.getByText('You decided · Keep it brief.')).toBeVisible();
     await page.getByRole('button', {name: 'It missed'}).click();
     await openPredictions(page);
@@ -138,11 +140,11 @@ test('brushstroke, real local prediction, correction, history and persisted shee
       page.getByText('1 of 2 scored guesses matched.'),
     ).toBeVisible();
     await page.getByRole('button', {name: '← Memory'}).click();
-    await page.getByRole('button', {name: 'Write an entry'}).click();
+    await page.getByRole('button', {name: 'Add a preference'}).click();
     await page
-      .getByLabel('Your sentence')
+      .getByLabel('Preference or note')
       .fill('I choose short meetings when the agenda is clear.');
-    await page.getByRole('button', {name: 'Save to memory'}).click();
+    await page.getByRole('button', {name: 'Save to Memory'}).click();
     await page
       .getByRole('button', {
         name: 'I choose short meetings when the agenda is clear.',
@@ -158,7 +160,7 @@ test('brushstroke, real local prediction, correction, history and persisted shee
         name: 'I prefer an agenda before accepting a meeting.',
       }),
     ).toBeVisible();
-    const range = page.getByLabel('Scroll history');
+    const range = page.getByLabel('Memory history');
     await range.focus();
     await range.press('End');
     await range.press('ArrowLeft');
@@ -376,7 +378,7 @@ test('first reading survives a reloaded window and resumes a scored notebook aft
     expect(after.scores).toHaveLength(choices.length);
     for (const scored of before.scores)
       expect(after.scores).toContainEqual(scored);
-    await reopened.getByRole('button', {name: 'Open the Desk'}).click();
+    await reopened.getByRole('button', {name: 'Open Chat'}).click();
     await expect(reopened.getByLabel('Desk sheet')).toBeVisible();
   } finally {
     notebook.core.stdin.end();
@@ -416,7 +418,8 @@ test('a requested export arrives after reopening and waits for consent', async (
       .poll(async () => (await notebook.rpc('state')).sheet)
       .toBe('Keep this draft open.');
     await page.keyboard.press('Meta+,');
-    await page.getByText('Web search and imports', {exact: true}).click();
+    await page.getByText('Import past chats', {exact: true}).click();
+    await page.getByText('More import options', {exact: true}).click();
     await page.getByRole('button', {name: 'Request ChatGPT history ↗'}).click();
     await expect(
       page.getByText('Waiting for your chat export in Downloads.'),
@@ -486,8 +489,8 @@ test('a requested export arrives after reopening and waits for consent', async (
       'Keep this draft open.',
     );
     await page.keyboard.press('Meta+,');
-    await page.getByText('Web search and imports', {exact: true}).click();
-    await page.getByRole('button', {name: 'Import selected sources'}).click();
+    await page.getByText('Import past chats', {exact: true}).click();
+    await page.getByRole('button', {name: 'Read selected sources'}).click();
     await expect
       .poll(async () => (await notebook.rpc('state')).reading?.training)
       .toBe(1);
@@ -1067,6 +1070,7 @@ test('morning return preserves the old sheet and delivers a waiting agent its an
     await expect
       .poll(async () => (await rpc('state')).agents[0]?.permission)
       .toBe('Answer for me');
+    await page.getByText('Setup details', {exact: true}).click();
     await expect(
       page.getByLabel('Line for Claude Code’s instructions'),
     ).toHaveValue(/beside_answer/);
@@ -1106,8 +1110,8 @@ test('morning return preserves the old sheet and delivers a waiting agent its an
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await chat.click();
     await expect(sheet).toHaveValue(evening);
-    await page.getByRole('button', {name: /^Sheets/}).click();
-    await page.getByRole('button', {name: '＋ New sheet'}).click();
+    await page.getByRole('button', {name: /^Chats/}).click();
+    await page.getByRole('button', {name: '＋ New chat'}).click();
     await expect(sheet).toHaveValue('');
     await expect(
       page.getByRole('button', {
@@ -1143,7 +1147,7 @@ test('morning return preserves the old sheet and delivers a waiting agent its an
     await expect(
       page.getByRole('button', {name: /is waiting for you/}),
     ).toHaveCount(0);
-    await page.getByRole('button', {name: /^Sheets/}).click();
+    await page.getByRole('button', {name: /^Chats/}).click();
     await page.getByRole('button', {name: new RegExp(evening)}).click();
     await expect(sheet).toHaveValue(evening);
     await page.reload();
@@ -1155,8 +1159,8 @@ test('morning return preserves the old sheet and delivers a waiting agent its an
     await nav.getByRole('button', {name: 'Memory'}).click();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     await chat.click();
-    await page.getByRole('button', {name: /^Sheets/}).click();
-    await page.getByRole('button', {name: '＋ New sheet'}).click();
+    await page.getByRole('button', {name: /^Chats/}).click();
+    await page.getByRole('button', {name: '＋ New chat'}).click();
     await expect(sheet).toHaveValue('');
     expect((await rpc('state')).sheets).toHaveLength(3);
     await test.step('review earned automatic answers and change this agent’s confidence threshold', async () => {
@@ -1376,7 +1380,7 @@ test('Desk matches approved goals to the active paragraph and remembers a dismis
     await chat.click();
     const sheet = page.getByLabel('Desk sheet');
     const note = page.getByRole('complementary', {
-      name: 'Goal from your Scroll',
+      name: 'Goal from Memory',
     });
     await sheet.fill('Think about next week before bed.');
     await page.clock.runFor(900);
@@ -1512,12 +1516,12 @@ test('resume the publisher’s real GGUF download and seal a decision without an
     await page
       .getByLabel('Desk sheet')
       .fill('Should I sketch the cover first or start painting right away?');
-    await page.getByRole('button', {name: 'Seal a guess'}).click();
+    await page.getByRole('button', {name: 'Test Beside’s guess'}).click();
     await page.getByRole('button', {name: 'Open sealed guess'}).click();
     await page
       .getByLabel('Your decision')
       .fill('I will sketch the cover first.');
-    await page.getByRole('button', {name: 'Break the seal'}).click();
+    await page.getByRole('button', {name: 'Reveal guess'}).click();
     const state = await writer.rpc('state');
     expect(state.model.runtime).toBe('Beside');
     expect(state.sealed.guess.trim().length).toBeGreaterThan(0);
@@ -1678,8 +1682,8 @@ test('one sheet keeps a conversation, a correction, and a reusable method', asyn
     await expect(page.getByText(skill.body, {exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath('scroll-skills.png')});
     await page.getByRole('button', {name: 'Chat', exact: true}).click();
-    await page.getByRole('button', {name: /^Sheets/}).click();
-    await page.getByRole('button', {name: /New sheet/}).click();
+    await page.getByRole('button', {name: /^Chats/}).click();
+    await page.getByRole('button', {name: '＋ New chat'}).click();
     await expect(page.locator('.exchange')).toHaveCount(0);
     await ask('Give me a plan for a museum visit tomorrow.', 1);
     const next = await rpc('state');
@@ -1696,7 +1700,7 @@ test('one sheet keeps a conversation, a correction, and a reusable method', asyn
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(520);
-    await page.getByRole('button', {name: 'Correct this reply'}).click();
+    await page.getByRole('button', {name: 'Correct last reply'}).click();
     await expect(page.getByText('The reply you’re correcting')).toBeVisible();
     const state = await rpc('state');
     const target = {sheet: state.current, turn: state.chat.turns.at(-1).id};
@@ -1747,8 +1751,8 @@ test('a dinner question chooses its own tools and remembers a change of mind', a
       await expect(field).toHaveValue('');
     }
     async function fresh() {
-      await page.getByRole('button', {name: /^Sheets/}).click();
-      await page.getByRole('button', {name: /New sheet/}).click();
+      await page.getByRole('button', {name: /^Chats/}).click();
+      await page.getByRole('button', {name: '＋ New chat'}).click();
       await expect(page.locator('.exchange')).toHaveCount(0);
     }
     const before =
@@ -1937,8 +1941,8 @@ test('a weekend plan uses live sources and the current preference from another s
     await say(
       'I live in Boston. On weekends I love hands-on printmaking workshops.',
     );
-    await page.getByRole('button', {name: /^Sheets/}).click();
-    await page.getByRole('button', {name: /New sheet/}).click();
+    await page.getByRole('button', {name: /^Chats/}).click();
+    await page.getByRole('button', {name: '＋ New chat'}).click();
     await say('What should I do this weekend?');
     await expect(page.locator('.source-link').first()).toBeVisible({
       timeout: 90000,
@@ -1965,13 +1969,10 @@ test('a weekend plan uses live sources and the current preference from another s
     await page.keyboard.press('Meta+k');
     await page.getByText('Earlier memories', {exact: true}).click();
     await expect(page.locator('.dated-notes')).toContainText('printmaking');
-    await page.keyboard.press('Meta+,');
-    await page.getByText('Web search and imports', {exact: true}).click();
-    await page.getByLabel('Automatically look up local listings').check();
     await page.keyboard.press('Meta+3');
     async function fresh() {
-      await page.getByRole('button', {name: /^Sheets/}).click();
-      await page.getByRole('button', {name: /New sheet/}).click();
+      await page.getByRole('button', {name: /^Chats/}).click();
+      await page.getByRole('button', {name: '＋ New chat'}).click();
     }
     await fresh();
     await say('What should I do this weekend?');
@@ -1986,7 +1987,7 @@ test('a weekend plan uses live sources and the current preference from another s
     expect(lookup.selector).toBeNull();
     expect(lookup.notes).toEqual([]);
     await fresh();
-    await page.getByLabel('Keep this sheet offline').check();
+    await page.getByLabel('Private chat (offline)').check();
     await say('What should I do this weekend?');
     const offline = (await rpc('state')).chat.turns[0];
     expect(offline.web.status).toBe('private');
@@ -2122,7 +2123,8 @@ test('read a workshop schedule, follow up from the file, then correct a dated pr
       .first();
     await expect(passage).toContainText('Assistant ·');
     await page.keyboard.press('Meta+,');
-    await page.getByText('Your notebook', {exact: true}).click();
+    await page.getByText('Your notebook & data', {exact: true}).click();
+    await page.getByText('Diagnostics', {exact: true}).click();
     await page.getByRole('button', {name: 'Review local measures'}).click();
     await expect(
       page.getByRole('columnheader', {name: 'Rejected'}),
@@ -2197,8 +2199,7 @@ test('ask anywhere remembers a window, credits a source, learns a correction and
     await page.getByLabel('Website hostname').fill('x.com');
     await page.getByRole('button', {name: 'Allow site'}).click();
     await page.getByRole('button', {name: 'Start', exact: true}).click();
-    await page.getByText('Visual screenshots & vision', {exact: true}).click();
-    await page.getByLabel('Save visual screen previews (24h, encrypted)').check();
+    await page.getByLabel('Save encrypted screen previews (24h)').check();
     await rpc('fixtureActivity', {
       source: 'site:x.com',
       title: 'Studio announcements',
@@ -2353,15 +2354,14 @@ test('floating assistant reads an unopened local document and manages daily scre
       title: 'Screen 1 · Notes active',
       body: 'Window Help\nFile Edit View\nWindow Help\nWren press invitation\nThe Wren press opens Saturday at seven.\nWren press opening hours',
     });
-    await page.getByText('Folders & local files', {exact: true}).click();
-    await page.getByRole('button', {name: '+ Choose a folder…'}).click();
-    const earlier = page.getByText('Earlier notes and mail', {exact: true});
+    const notesAndFolders = page.getByText('Notes, Mail & folders', {exact: true});
     const importNotes = page.getByRole('button', {name: 'Import Apple Notes'});
     await expect(importNotes).toBeHidden();
-    await earlier.click();
+    await notesAndFolders.click();
     await expect(importNotes).toBeVisible();
-    await earlier.click();
-    await page.getByLabel('Keep daily Markdown copies').check();
+    await page.getByRole('button', {name: '+ Add folder…'}).click();
+    await notesAndFolders.click();
+    await rpc('activityConfigure', {journalFiles: true});
     const daily = join(
       folder,
       '.beside',
@@ -2487,7 +2487,7 @@ test('floating assistant reads an unopened local document and manages daily scre
     await rpc('activityForget', {scope: 'all'});
     await expect(stat(daily)).rejects.toThrow();
     await page.getByRole('button', {name: 'Sources', exact: true}).click();
-    await page.getByText('Folders & local files', {exact: true}).click();
+    await page.getByText('Notes, Mail & folders', {exact: true}).click();
     await page
       .getByRole('button', {name: /Remove .*example-documents/})
       .click();
@@ -2674,10 +2674,10 @@ test('the floating sheet keeps selected text local and offers a visible recordin
   await expect(page.getByLabel('Answer with')).toHaveValue('');
   await page.getByRole('button', {name:'Sources',exact:true}).click();
   await page
-    .getByText('Record a meeting', {exact: true})
+    .getByText('Meetings & calendar', {exact: true})
     .click();
   await expect(page.getByLabel('Include my microphone')).not.toBeChecked();
-  await page.getByRole('button', {name: 'Start recording'}).click();
+  await page.getByRole('button', {name: 'Record a meeting'}).click();
   await expect(
     page.getByText('Recording your selected meeting window'),
   ).toBeVisible();
@@ -3018,7 +3018,7 @@ test('floating reply correction stays with its chat and survives reopening the n
     await page.getByRole('textbox', {name: 'Follow up'}).focus();
     await page.mouse.move(1, 1);
     await expect(actions).toHaveCSS('opacity', '0');
-    const correct = actions.getByRole('button', {name: 'Correct this reply'});
+    const correct = actions.getByRole('button', {name: 'Correct', exact: true});
     await correct.focus();
     await expect(actions).toHaveCSS('opacity', '1');
     await page.keyboard.press('Enter');
@@ -3125,8 +3125,8 @@ test('notebook launch recovers from a failed load and opens every workspace sect
     await expect(page.getByRole('heading', {name: 'Connected tools'})).toBeVisible();
     await page.goForward();
     await expect(page.getByLabel('Desk sheet')).toBeVisible();
-    await page.getByRole('button', {name: /Sheets/}).click();
-    await expect(page.getByRole('button', {name: /New sheet/})).toBeVisible();
+    await page.getByRole('button', {name: /Chats/}).click();
+    await expect(page.getByRole('button', {name: '＋ New chat'})).toBeVisible();
     await nav.getByRole('button', {name: 'Settings'}).click();
     const local = page.getByRole('tab', {name: 'On-device'});
     await local.focus();
@@ -3142,7 +3142,7 @@ test('notebook launch recovers from a failed load and opens every workspace sect
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(page.getByLabel('API key')).toHaveValue('example-only');
     await expect(page.getByLabel('Model override')).toHaveValue('my-model');
-    const toggle = page.getByLabel('Show suggestions');
+    const toggle = page.getByLabel('Show quiet suggestions');
     await toggle.uncheck();
     await expect
       .poll(async () => (await rpc('proactiveStatus')).settings.enabled)
@@ -3155,7 +3155,7 @@ test('notebook launch recovers from a failed load and opens every workspace sect
       .toBe(true);
     await expect(toggle).toBeChecked();
     await nav.getByRole('button', {name: 'Memory'}).click();
-    await page.getByRole('button', {name: 'Write an entry'}).click();
+    await page.getByRole('button', {name: 'Add a preference'}).click();
     await page.getByRole('button', {name: 'Cancel', exact: true}).click();
     await page.getByRole('button', {name: 'Open companion'}).click();
     expect(calls).toContain('openActivity');
@@ -3361,7 +3361,7 @@ test('floating meal plan recalculates guests and pantry, then copies the revised
     }
     await expect(reply.getByRole('listitem')).toHaveCount(2);
     await expect(reply).toContainText('tortillas — 8');
-    await page.getByRole('button', {name: 'Copy list'}).last().click();
+    await page.getByRole('button', {name: 'Copy', exact: true}).last().click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('beans — 2 cans');
     const chats = await rpc('floatingChats');
     expect(chats[0].turns.at(-1).mealTask.stock['can:bean']).toEqual(3);

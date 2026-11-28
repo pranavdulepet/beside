@@ -4,11 +4,15 @@ import {call, type Row} from './api';
 export function Meeting({
   initiallyOpen,
   status,
+  calendarBriefs,
+  onCalendarBriefs,
   refresh,
   summarize,
 }: {
   initiallyOpen?: boolean;
   status: Row;
+  calendarBriefs?: boolean;
+  onCalendarBriefs?: (enabled: boolean) => Promise<unknown>;
   refresh: (v: Row) => void;
   summarize: () => void;
 }) {
@@ -61,11 +65,28 @@ export function Meeting({
         </>
       ) : (
         <details open={initiallyOpen || undefined}>
-          <summary>Record a meeting</summary>
+          <summary>Meetings & calendar</summary>
           <div className="details-body">
+            {onCalendarBriefs && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={calendarBriefs === true}
+                  disabled={busy}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    working(true);
+                    fail('');
+                    void onCalendarBriefs(checked)
+                      .catch(err => fail(String(err)))
+                      .finally(() => working(false));
+                  }}
+                />
+                <span>Upcoming meeting briefs</span>
+              </label>
+            )}
             <small>
-              Choose a window. Video and app audio save locally as an MP4 in
-              your notebook.
+              Record a meeting window locally as an MP4 to get transcripts and action items.
             </small>
             <label className="check">
               <input
@@ -81,7 +102,7 @@ export function Meeting({
                 disabled={busy || status.phase === 'unavailable'}
                 onClick={() => change(true)}
               >
-                {busy ? 'Starting…' : 'Start recording'}
+                {busy ? 'Starting…' : 'Record a meeting'}
               </button>
             </div>
             {status.phase === 'unavailable' && (

@@ -26,7 +26,7 @@ Follow a shortcut, a background observation or a memory correction through the r
 | Memory and ownership | [Store](../src-tauri/src/store.rs), [memory](../src-tauri/src/memory.rs), [agent access](../src-tauri/src/agent_link.rs) |
 | Tests | [Browser workflows](../tests/notebook.spec.ts) and Rust tests alongside their modules |
 
-Beside uses the native on-device embedding index by default. To use an embedding model you already have in Ollama, start Beside with `BESIDE_OLLAMA_EMBED_MODEL=name:tag` in its environment. The idle worker reads the local manifest, verifies the GGUF blob and builds the new index. Inference runs inside the bundled, offline llama.cpp runtime on loopback. Model tags from remote registries are unsupported. Set `BRAVE_API_KEY` in the app’s environment to enable Brave as a web search fallback.
+Beside uses Apple’s native on-device embeddings by default, and offers a one-click **EmbeddingGemma 300M** install in **Settings → Model → On-device** for dense semantic recall. To instead use an embedding model you already have in Ollama, start Beside with `BESIDE_OLLAMA_EMBED_MODEL=name:tag` in its environment. The idle worker reads the local manifest, verifies the GGUF blob and builds the new index. Inference runs inside the bundled, offline llama.cpp runtime on loopback. Model tags from remote registries are unsupported. Set `BRAVE_API_KEY` in the app’s environment to enable Brave as a web search fallback.
 
 ## Run the checks
 

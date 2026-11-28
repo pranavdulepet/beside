@@ -135,7 +135,7 @@ export function MarkPad({save}: {save: (p: Point[]) => void}) {
               )
             }
           >
-            Use an ensō instead
+            Use default mark
           </button>
         )}
       </div>

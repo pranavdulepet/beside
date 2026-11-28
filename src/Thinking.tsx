@@ -109,19 +109,18 @@ export function Think({
 export function ThinkingSettings({
   data,
   act,
-
 }: {
   data: Row;
   act: Action;
-
 }) {
   const [activityOpen, showActivity] = useState(false);
   const [pendingSuggestions, setPendingSuggestions] = useState<boolean | null>(null);
-  const [pendingSearch, setPendingSearch] = useState<boolean | null>(null);
+  const [pendingBriefs, setPendingBriefs] = useState<boolean | null>(null);
   const [busy, working] = useState(false);
   const proactive = data.proactive?.settings || {
     enabled: true,
     cooldownSeconds: 90,
+    calendarBriefs: false,
     mutedApps: [],
   };
 
@@ -137,7 +136,7 @@ export function ThinkingSettings({
       }
     >
       <section className="card-stack">
-        <h2>Intelligence</h2>
+        <h2>Model</h2>
         <BrainPicker
           brain={data.brain}
           onChange={() => void act('state').catch(() => {})}
@@ -145,12 +144,12 @@ export function ThinkingSettings({
       </section>
 
       <section className="card-stack">
-        <h2>Suggestions</h2>
+        <h2>Suggestions & calendar</h2>
         <p className="caption">
-          When a screen you’ve allowed matches a saved note or needs a reply, a dot appears in the Beside menu bar. Open Beside to see the suggestion.
+          When an allowed window matches a saved note, needs a reply, or has an upcoming meeting, a dot appears in the menu bar.
         </p>
-        <div className="row">
-          <label className="check" style={{margin: 0}}>
+        <div className="check-list">
+          <label className="check">
             <input
               type="checkbox"
               checked={pendingSuggestions ?? proactive.enabled !== false}
@@ -159,13 +158,27 @@ export function ThinkingSettings({
                 const enabled = e.target.checked;
                 setPendingSuggestions(enabled);
                 void act('proactiveConfigure', {enabled})
-                  .catch(() => {}) // Workspace reports the error and retains the saved setting.
+                  .catch(() => {})
                   .finally(() => setPendingSuggestions(null));
               }}
             />
-            <span>Show suggestions</span>
+            <span>Show quiet suggestions</span>
           </label>
-
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={pendingBriefs ?? proactive.calendarBriefs === true}
+              disabled={pendingBriefs !== null}
+              onChange={e => {
+                const calendarBriefs = e.target.checked;
+                setPendingBriefs(calendarBriefs);
+                void act('proactiveConfigure', {calendarBriefs})
+                  .catch(() => {})
+                  .finally(() => setPendingBriefs(null));
+              }}
+            />
+            <span>Upcoming meeting briefs</span>
+          </label>
         </div>
         <label className="field">
           <span>Time between suggestions</span>
@@ -203,54 +216,39 @@ export function ThinkingSettings({
       </section>
 
       <details open={activityOpen} onToggle={e => showActivity(e.currentTarget.open)}>
-        <summary>Screen access and folders</summary>
+        <summary>Screen access, notes & folders</summary>
         {activityOpen && <ActivityControls />}
       </details>
 
       <details>
-        <summary>Web search and imports</summary>
+        <summary>Import past chats</summary>
         <div className="card-stack">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={pendingSearch ?? (data.autoListings !== false)}
-              disabled={pendingSearch !== null}
-              onChange={async e => {
-                const value = e.target.checked;
-                setPendingSearch(value);
-                try {
-                  await act('autoListings', {value});
-                } finally {
-                  setPendingSearch(null);
-                }
-              }}
-            />
-            <span>Automatically look up local listings</span>
-          </label>
           <Sources
             sources={data.sources}
             request={data.requestedExport}
             act={act}
             confirmRemove
           />
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={async () => {
-              working(true);
-              try {
-                await act('read');
-              } finally {
-                working(false);
-              }
-            }}
-          >
-            {busy ? 'Importing sources…' : 'Import selected sources'}
-          </button>
+          {data.sources?.length > 0 && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                working(true);
+                try {
+                  await act('read');
+                } finally {
+                  working(false);
+                }
+              }}
+            >
+              {busy ? 'Reading sources…' : 'Read selected sources'}
+            </button>
+          )}
         </div>
       </details>
 
-      <NotebookData root={data.root} />
+      <NotebookData root={data.root} act={act} />
     </Page>
   );
 }

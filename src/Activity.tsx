@@ -5,7 +5,7 @@ import {CompanionSetup} from './CompanionSetup';
 import {LiveStatus, type ThinkingPhase} from './LiveStatus';
 import {Meeting} from './Meeting';
 import {Reply} from './Reply';
-import {BesideMark, MarkPad} from './Ink';
+import {BesideMark} from './Ink';
 import {listen} from '@tauri-apps/api/event';
 import {call, type Row} from './api';
 
@@ -36,11 +36,6 @@ function workflow(anchor: Row) {
     return [
       'Draft a reply',
       'Draft a short reply to the open conversation. Use the saved passage and leave the draft here for me to review.',
-    ];
-  if (/dinner|menu|recipe|grocer|meal/i.test(title))
-    return [
-      'Make a shopping list',
-      'Turn this saved plan into a shopping list. Use the ingredients and quantities in the passage. List anything I still need to check separately.',
     ];
   return [
     'Pull out next steps',
@@ -255,8 +250,15 @@ function Evidence({
                   autoFocus
                   required
                   maxLength={500}
+                  placeholder="e.g. This was my draft, not a sent message"
                   value={draft}
                   onChange={e => write(e.target.value)}
+                  onKeyDown={e => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && draft.trim() && !busy) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
                 />
               </label>
               <div className="action-row">
@@ -344,10 +346,12 @@ function Evidence({
   );
 }
 export function ActivityControls({
+  compact = false,
   initialForget = false,
   changed,
   importsChanged,
 }: {
+  compact?: boolean;
   initialForget?: boolean;
   changed?: () => void;
   importsChanged?: () => Promise<void>;
@@ -495,48 +499,54 @@ export function ActivityControls({
         </p>
       )}
 
-      <div className="perm-card" aria-label="macOS permissions">
-        <div className="perm-row">
-          <div className="perm-info">
-            <span className="perm-name">Screen Recording</span>
-            <small>Live screen vision & visual memory</small>
-          </div>
-          {config.screenPermission ? (
-            <span className="perm-badge granted">✓ Allowed</span>
-          ) : (
-            <button
-              type="button"
-              className="primary btn-sm"
-              disabled={pending}
-              onClick={() =>
-                void run('activityPermission', {kind: 'apps'}, 'perm-apps')
-              }
-            >
-              {pendingKey === 'perm-apps' ? 'Opening…' : 'Allow'}
-            </button>
-          )}
+      {config.screenPermission && config.sitePermission ? (
+        <div className="perm-summary" aria-label="macOS permissions">
+          <span className="perm-badge granted">✓ Screen Recording & Accessibility allowed</span>
         </div>
-        <div className="perm-row">
-          <div className="perm-info">
-            <span className="perm-name">Accessibility</span>
-            <small>On-screen pointing & browser text</small>
+      ) : (
+        <div className="perm-card" aria-label="macOS permissions">
+          <div className="perm-row">
+            <div className="perm-info">
+              <span className="perm-name">Screen Recording</span>
+              <small>Live screen vision & visual memory</small>
+            </div>
+            {config.screenPermission ? (
+              <span className="perm-badge granted">✓ Allowed</span>
+            ) : (
+              <button
+                type="button"
+                className="primary btn-sm"
+                disabled={pending}
+                onClick={() =>
+                  void run('activityPermission', {kind: 'apps'}, 'perm-apps')
+                }
+              >
+                {pendingKey === 'perm-apps' ? 'Opening…' : 'Allow'}
+              </button>
+            )}
           </div>
-          {config.sitePermission ? (
-            <span className="perm-badge granted">✓ Allowed</span>
-          ) : (
-            <button
-              type="button"
-              className="btn-sm"
-              disabled={pending}
-              onClick={() =>
-                void run('activityPermission', {kind: 'sites'}, 'perm-sites')
-              }
-            >
-              {pendingKey === 'perm-sites' ? 'Opening…' : 'Allow'}
-            </button>
-          )}
+          <div className="perm-row">
+            <div className="perm-info">
+              <span className="perm-name">Accessibility</span>
+              <small>On-screen pointing & browser text</small>
+            </div>
+            {config.sitePermission ? (
+              <span className="perm-badge granted">✓ Allowed</span>
+            ) : (
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={pending}
+                onClick={() =>
+                  void run('activityPermission', {kind: 'sites'}, 'perm-sites')
+                }
+              >
+                {pendingKey === 'perm-sites' ? 'Opening…' : 'Allow'}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div
         className="segmented full-width"
@@ -581,18 +591,35 @@ export function ActivityControls({
         </button>
       </div>
 
-      {displays && (
-        <label className="check">
-          <input type="checkbox" checked={config.openWindows === true} disabled={pending}
-            onChange={e => void run('activityConfigure', {openWindows: e.target.checked}, 'windows', 'Window access updated.')} />
-          <span>Include other open windows in local answers</span>
-        </label>
+      {!onDemand && (
+        <div className="check-list">
+          {displays && (
+            <label className="check">
+              <input type="checkbox" checked={config.openWindows === true} disabled={pending}
+                onChange={e => void run('activityConfigure', {openWindows: e.target.checked}, 'windows', 'Window access updated.')} />
+              <span>Include other open windows in local answers</span>
+            </label>
+          )}
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={pending}
+              checked={visualsOn}
+              onChange={e =>
+                void run(
+                  'activityConfigure',
+                  {visuals: e.target.checked},
+                  'visuals',
+                  e.target.checked
+                    ? '✓ Screen previews enabled.'
+                    : '✓ Screen previews turned off and cleared.',
+                )
+              }
+            />
+            <span>Save encrypted screen previews (24h)</span>
+          </label>
+        </div>
       )}
-      <label className="check">
-        <input type="checkbox" checked={config.tripWeather !== false} disabled={pending}
-          onChange={e => void run('activityConfigure', {tripWeather: e.target.checked}, 'trip-weather', 'Forecast preference updated.')} />
-        <span>Check the destination forecast when I ask about baggage</span>
-      </label>
       {!displays && !onDemand && (
         <fieldset disabled={pending} className="clean-fieldset">
           <legend>Mac apps</legend>
@@ -730,11 +757,8 @@ export function ActivityControls({
       )}
 
       <details>
-        <summary>Earlier notes and mail</summary>
+        <summary>Notes, Mail & folders</summary>
         <div className="details-body">
-          <label className="field"><span><input type="checkbox" checked={config.proactive?.calendarBriefs === true} disabled={pending}
-            onChange={e => void run('proactiveConfigure', {calendarBriefs:e.target.checked}, 'calendar-briefs', 'Meeting briefs updated.')} /> Upcoming meeting briefs</span></label>
-          <small>Include older notes and messages you haven’t opened with Beside.</small>
           {[
             {label: 'Apple Notes', count: config.importedAppleNotes, unit: 'notes', hint: 'Import unlocked notes into your encrypted notebook.', refresh: 'refreshAppleNotes', remove: 'removeAppleNotes'},
             {label: 'Mail export', count: config.importedMail, unit: 'messages', hint: 'In Mail, choose Mailbox → Export Mailbox, then choose the export folder here.', refresh: 'importMailExport', remove: 'removeMailInbox'},
@@ -750,153 +774,79 @@ export function ActivityControls({
               </div>
             </section>
           ))}
-        </div>
-      </details>
-
-      <details>
-        <summary>Visual screenshots & vision</summary>
-        <div className="details-body">
-          <small>
-            Keeps up to 150 encrypted screenshots on this Mac for 24 hours so
-            Memory shows real snapshots and Beside can visually inspect windows.
-          </small>
-          <label className="check">
-            <input
-              type="checkbox"
-              disabled={pending}
-              checked={visualsOn}
-              onChange={e =>
-                void run(
-                  'activityConfigure',
-                  {visuals: e.target.checked},
-                  'visuals',
-                  e.target.checked
-                    ? '✓ Screen previews enabled.'
-                    : '✓ Screen previews turned off and cleared.',
-                )
-              }
-            />
-            <span>Save visual screen previews (24h, encrypted)</span>
-          </label>
-          <div className="action-row">
-            <button
-              type="button"
-              className="btn-sm"
-              disabled={pending}
-              onClick={() =>
-                void run(
-                  'activityVision',
-                  {},
-                  'vision',
-                  '✓ Local Inkling vision weights ready.',
-                )
-              }
-            >
-              {pendingKey === 'vision'
-                ? 'Preparing vision…'
-                : 'Prepare local vision · 639 MB'}
-            </button>
-          </div>
-        </div>
-      </details>
-
-      <details>
-        <summary>Folders & local files</summary>
-        <div className="details-body">
-          <small>
-            Include local folders in answers, even when files aren’t open.
-          </small>
-          {(config.folders ?? []).map((path: string) => (
-            <div key={path} className="row">
-              <span className="truncate" title={path}>
-                {path.split('/').pop() || path}
-              </span>
+          <section className="drawer-section">
+            <h3>Folders</h3>
+            <small>
+              Search local text, Markdown, PDF, Word, and spreadsheet files even when closed.
+            </small>
+            {(config.folders ?? []).map((path: string) => (
+              <div key={path} className="row">
+                <span className="truncate" title={path}>
+                  {path.split('/').pop() || path}
+                </span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  disabled={pending}
+                  aria-label={'Remove ' + path}
+                  onClick={() =>
+                    void run(
+                      'activityRemoveFolder',
+                      {path},
+                      'rm-folder',
+                      `✓ Removed folder.`,
+                    )
+                  }
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            <div className="action-row">
               <button
                 type="button"
                 className="btn-sm"
                 disabled={pending}
-                aria-label={'Remove ' + path}
                 onClick={() =>
                   void run(
-                    'activityRemoveFolder',
-                    {path},
-                    'rm-folder',
-                    `✓ Removed folder.`,
+                    'activityAddFolder',
+                    {},
+                    'add-folder',
+                    '✓ Folder added.',
                   )
                 }
               >
-                Remove
+                {pendingKey === 'add-folder' ? 'Choosing…' : '+ Add folder…'}
               </button>
             </div>
-          ))}
-          <div className="action-row">
-            <button
-              type="button"
-              className="btn-sm"
-              disabled={pending}
-              onClick={() =>
-                void run(
-                  'activityAddFolder',
-                  {},
-                  'add-folder',
-                  '✓ Folder added.',
-                )
-              }
-            >
-              {pendingKey === 'add-folder' ? 'Choosing…' : '+ Choose a folder…'}
-            </button>
-            {config.journalFiles && (
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => void run('openActivityFiles', {}, 'open-files')}
-              >
-                Show in Finder ↗
-              </button>
-            )}
-          </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!config.journalFiles}
-              disabled={pending}
-              onChange={e =>
-                void run(
-                  'activityConfigure',
-                  {journalFiles: e.target.checked},
-                  'journal-files',
-                  e.target.checked
-                    ? '✓ Daily Markdown copies enabled.'
-                    : '✓ Daily Markdown copies disabled.',
-                )
-              }
-            />
-            <span>Keep daily Markdown copies</span>
-          </label>
-          {config.journalError && <p role="alert">{config.journalError}</p>}
+          </section>
         </div>
       </details>
 
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={[1, 2].includes(config.loginStatus)}
-          disabled={pending}
-          onChange={e =>
-            void run(
-              'activityLogin',
-              {enabled: e.target.checked},
-              'login',
-              e.target.checked
-                ? '✓ Beside will open at login.'
-                : '✓ Removed from login items.',
-            )
-          }
-        />
-        <span>Open Beside at login</span>
-      </label>
-      {config.loginStatus === 2 && (
-        <small>Approve Beside in System Settings → Login Items.</small>
+      {!compact && (
+        <>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={[1, 2].includes(config.loginStatus)}
+              disabled={pending}
+              onChange={e =>
+                void run(
+                  'activityLogin',
+                  {enabled: e.target.checked},
+                  'login',
+                  e.target.checked
+                    ? '✓ Beside will open at login.'
+                    : '✓ Removed from login items.',
+                )
+              }
+            />
+            <span>Open Beside at login</span>
+          </label>
+          {config.loginStatus === 2 && (
+            <small>Approve Beside in System Settings → Login Items.</small>
+          )}
+        </>
       )}
 
       <details open={!!confirm || undefined}>
@@ -1060,8 +1010,7 @@ export function ActivityJournal({
       )}
       {data && !data.events.length && !data.remembered?.length && (
         <p className="caption">
-          Tell Beside to remember anything in Chat, or enable screen observation in
-          Access.
+          Tell Beside to remember anything, or turn on screen memory in Sources.
         </p>
       )}
       {data?.habits.map((h: Row) => (
@@ -1278,7 +1227,7 @@ function ReplySources({turn, fail}: {turn: Row; fail: (message: string) => void}
             <p className="source-original">{source.quote}</p>
             {source.basis && <p className="source-basis">{source.basis}</p>}
             <button type="button" className="bar-link" onClick={() => visit(source.url)}>
-              {notes.length ? 'Open forecast' : 'Open source'} ↗
+              {/open-meteo|forecast|weather/i.test(source.url) ? 'Open forecast' : 'Open source'} ↗
             </button>
           </>
         )}
@@ -2481,7 +2430,7 @@ export function ActivitySheet({
               aria-current={tab === 'history' ? 'page' : undefined}
               onClick={() => select('history')}
             >
-              History
+              Chats
             </button>
           )}
           <button
@@ -2645,9 +2594,18 @@ export function ActivitySheet({
             </section>
           ) : tab === 'sources' ? (
             <div className="card-stack">
-              <ActivityControls initialForget={forget} changed={invalidate} importsChanged={reloadAfterSourceChange} />
+              <ActivityControls compact initialForget={forget} changed={invalidate} importsChanged={reloadAfterSourceChange} />
               <Meeting
                 status={meeting}
+                calendarBriefs={capture?.proactive?.calendarBriefs === true}
+                onCalendarBriefs={async enabled => {
+                  await call('proactiveConfigure', {calendarBriefs: enabled});
+                  setCapture(old =>
+                    old
+                      ? {...old, proactive: {...(old.proactive || {}), calendarBriefs: enabled}}
+                      : old,
+                  );
+                }}
                 refresh={setMeeting}
                 summarize={meetingNotes}
               />
@@ -2655,27 +2613,6 @@ export function ActivitySheet({
           ) : tab === 'journal' ? (
             <div className="card-stack">
               {!close && evidenceTurn && answerEvidence(evidenceTurn, inspectedTurn !== null)}
-              {capture?.journalFiles && (
-                <button
-                  type="button"
-                  className="btn-subtle btn-sm"
-                  onClick={() =>
-                    void call('openActivityFiles').catch(e => fail(String(e)))
-                  }
-                >
-                  Open daily Markdown files ↗
-                </button>
-              )}
-              <details className="personal-ink">
-                <summary>Your ink mark</summary>
-                <MarkPad save={async points => {
-                  try {
-                    await call('mark', {points});
-                    setCapture(current => ({...current, mark: points}));
-                    select('ask');
-                  } catch (e) { fail(String(e)); }
-                }} />
-              </details>
               <ActivityJournal
                 initialSource={source || undefined}
                 onUse={row => {
@@ -2921,12 +2858,24 @@ export function ActivitySheet({
                         {!close && !busy && (correcting === i ? (
                           <form className="reply-correction" onSubmit={e => {e.preventDefault();void saveCorrection(i);}}>
                             <label>What should I remember for next time?
-                              <textarea autoFocus maxLength={320} value={correction} onChange={e => setCorrection(e.target.value)} />
+                              <textarea
+                                autoFocus
+                                maxLength={320}
+                                placeholder="e.g. Keep answers short and skip the intro"
+                                value={correction}
+                                onChange={e => setCorrection(e.target.value)}
+                                onKeyDown={e => {
+                                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && correction.trim() && !savingCorrection) {
+                                    e.preventDefault();
+                                    void saveCorrection(i);
+                                  }
+                                }}
+                              />
                             </label>
                             <button disabled={savingCorrection || !correction.trim()}>Save correction</button>
                             <button type="button" disabled={savingCorrection} onClick={() => setCorrecting(null)}>Cancel</button>
                           </form>
-                        ) : <button className="turn-action-btn" onClick={() => {setCorrecting(i);setCorrection('');}}>Correct this reply</button>)}
+                        ) : <button className="turn-action-btn" onClick={() => {setCorrecting(i);setCorrection('');}}>Correct</button>)}
                         <button type="button" className="turn-action-btn" onClick={async () => {
                           try {
                             if (spoken === i) {
@@ -2958,7 +2907,7 @@ export function ActivitySheet({
                               }).catch(e => fail(String(e)));
                           }}
                         >
-                          {copiedTurn === i ? '✓ Copied' : t.workKind === 'meal-plan' ? 'Copy list' : t.workKind === 'comparison' ? 'Copy revision' : 'Copy'}
+                          {copiedTurn === i ? '✓ Copied' : 'Copy'}
                         </button>
                       </div>
                     )}
@@ -3152,8 +3101,6 @@ export function ActivitySheet({
                   : 'Tap ⌥⇧Space to type · Hold to speak'}
             </small>
           )}
-          {webOverride && <button type="button" className="point-target" aria-label="Cancel public web search" onClick={() => setWebOverride(false)}>Web ×</button>}
-          {!busy && !webOverride && text.trim() && !provider && <button type="button" className="bar-link" onClick={() => { setWebOverride(true); field.current?.focus(); }}>Search public web</button>}
           <div className="composer-input">
             <label className="activity-question">
               <span className="assist-field-label">
@@ -3169,9 +3116,11 @@ export function ActivitySheet({
                     ? 'Write a follow-up…'
                     : provider
                       ? 'Ask ' + provider + '…'
-                      : turns.length
-                        ? 'Ask a follow-up…'
-                        : 'Ask Beside…'
+                      : webOverride
+                        ? 'Search the public web…'
+                        : turns.length
+                          ? 'Ask a follow-up…'
+                          : 'Ask Beside…'
                 }
                 onChange={e => {
                   inputRevision.current++;
@@ -3189,6 +3138,21 @@ export function ActivitySheet({
                 }}
               />
             </label>
+            {!busy && !provider && (webOverride || text.trim()) && (
+              <button
+                type="button"
+                className={webOverride ? 'composer-web active' : 'composer-web'}
+                aria-pressed={webOverride}
+                aria-label="Search public web"
+                title={webOverride ? 'Public web search on (click to turn off)' : 'Force public web search'}
+                onClick={() => {
+                  setWebOverride(v => !v);
+                  field.current?.focus();
+                }}
+              >
+                Web
+              </button>
+            )}
             {busy ? (
               <button
                 type="button"

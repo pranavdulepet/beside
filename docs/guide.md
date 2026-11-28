@@ -47,12 +47,12 @@ Beside runs on your Mac by default.
 
 ## Teaching preferences and sharing with other tools
 
-Click **Correct this reply** under any answer to teach Beside how you prefer things done. You can review, edit, or retire any preference in **Memory**.
+Click **Correct** under any answer to teach Beside how you prefer things done. You can review, edit, or retire any preference in **Memory**.
 
 In **Connections**, you can connect tools like **ChatGPT Work mode (Codex)**, **Claude Code**, **Claude Desktop**, and **Cursor** over a local connection on your Mac:
 
 - Choose exactly which sections each tool can read (for example, sharing **How you decide** while leaving **People** unchecked).
-- Every tool gets its own revocable token and shows up in **Morning digest** so you can inspect what it read.
+- Every tool gets its own revocable token and shows up in **Recent activity** so you can inspect what it read.
 - Automatic replies stay off unless you allow them, and even then only activate after at least 20 reviewed practice trials pass your confidence threshold.
 
 ## Troubleshooting

@@ -3,6 +3,9 @@ import * as Tabs from '@radix-ui/react-tabs';
 import {call, type Action, type Row} from './api';
 import {Models} from './Models';
 
+const PRIMARY_PROVIDERS = ['ChatGPT', 'Anthropic', 'Gemini', 'OpenAI'] as const;
+const MORE_PROVIDERS = ['OpenRouter', 'OpenCode', 'Compatible', 'Tinfoil'] as const;
+
 const CLOUD_PRESETS: Record<
   string,
   {
@@ -19,48 +22,48 @@ const CLOUD_PRESETS: Record<
     label: 'ChatGPT',
     defaultModel: 'gpt-4.1-mini',
     placeholder: 'Signed in via OpenAI',
-    hint: 'Sign in with your eligible ChatGPT subscription.',
+    hint: 'Sign in with your ChatGPT account.',
   },
   Anthropic: {
     label: 'Claude',
     defaultModel: 'auto',
     models: ['auto', 'claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
     placeholder: 'sk-ant-…',
-    hint: 'Anthropic API key stored in macOS Keychain. Automatically balances speed and depth with prompt caching.',
+    hint: 'Stored in macOS Keychain. Automatically picks a faster or deeper Claude model.',
   },
   Gemini: {
     label: 'Gemini',
     defaultModel: 'auto',
     models: ['auto', 'gemini-2.5-flash', 'gemini-2.5-pro'],
     placeholder: 'AIza…',
-    hint: 'Google AI Studio key stored in macOS Keychain. Automatically uses Flash for quick asks and Pro for deep reasoning.',
+    hint: 'Google AI Studio key stored in macOS Keychain. Automatically balances Flash and Pro.',
   },
   OpenAI: {
     label: 'OpenAI',
     defaultModel: 'auto',
     models: ['auto', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
     placeholder: 'sk-…',
-    hint: 'OpenAI API key stored in macOS Keychain. Automatically balances speed and depth via Responses API.',
+    hint: 'Stored in macOS Keychain. Automatically balances speed and depth.',
   },
   OpenCode: {
     label: 'OpenCode',
     defaultModel: 'auto',
-    models: ['auto', 'claude-sonnet-4-5', 'gpt-5.5', 'deepseek-v4.1-flash'],
+    models: ['auto', 'claude-sonnet-4-5', 'gpt-4.1-mini'],
     placeholder: 'oc-…',
-    hint: 'OpenCode Zen key (opencode.ai/zen) stored in macOS Keychain.',
+    hint: 'OpenCode Zen key stored in macOS Keychain.',
   },
   OpenRouter: {
     label: 'OpenRouter',
     defaultModel: 'auto',
     models: ['auto', 'anthropic/claude-sonnet-4.5', 'openai/gpt-4.1-mini', 'google/gemini-2.5-flash'],
     placeholder: 'sk-or-…',
-    hint: 'One OpenRouter key for Claude, GPT, Gemini, and OSS models.',
+    hint: 'One key for Claude, GPT, Gemini, and open-weight models.',
   },
   Compatible: {
     label: 'Custom API',
     defaultModel: 'deepseek-chat',
     placeholder: 'API key',
-    hint: 'Any HTTPS OpenAI-compatible endpoint (DeepSeek, Groq, Together, OpenCode Go, vLLM, etc.).',
+    hint: 'Any HTTPS OpenAI-compatible server (DeepSeek, Groq, Together, vLLM, etc.).',
     needsEndpoint: true,
     endpointPlaceholder: 'https://api.deepseek.com/v1',
   },
@@ -68,7 +71,7 @@ const CLOUD_PRESETS: Record<
     label: 'Tinfoil',
     defaultModel: '',
     placeholder: 'Tinfoil API key',
-    hint: 'Enter a model ID from your Tinfoil account. Beside verifies the confidential router before sharing text.',
+    hint: 'Verified confidential compute. Enter a model ID from your Tinfoil account.',
   },
 };
 
@@ -98,6 +101,11 @@ export function BrainPicker({
     initialBrain?.provider && initialBrain.provider !== 'local'
       ? initialBrain.provider
       : 'ChatGPT',
+  );
+  const [showMoreCloud, setShowMoreCloud] = useState(
+    () =>
+      !!initialBrain?.provider &&
+      (MORE_PROVIDERS as readonly string[]).includes(initialBrain.provider),
   );
   const [apiKey, setApiKey] = useState('');
   const [modelId, setModelId] = useState(CLOUD_PRESETS.Anthropic.defaultModel);
@@ -253,6 +261,21 @@ export function BrainPicker({
   const isCloud = brain?.mode === 'cloud';
   const connectedList: Row[] = brain?.availableCloud || [];
   const selectedConnected = connectedList.some(p => p.id === selectedCloud);
+  const moreHasSaved = MORE_PROVIDERS.some(
+    id => id === selectedCloud || connectedList.some(p => p.id === id),
+  );
+  const visibleProviders: readonly string[] =
+    showMoreCloud || moreHasSaved
+      ? [...PRIMARY_PROVIDERS, ...MORE_PROVIDERS]
+      : PRIMARY_PROVIDERS;
+  const unchangedSaved =
+    selectedConnected &&
+    !apiKey.trim() &&
+    (modelId.trim() || CLOUD_PRESETS[selectedCloud]?.defaultModel || 'auto') ===
+      (savedModel || CLOUD_PRESETS[selectedCloud]?.defaultModel || 'auto') &&
+    (!CLOUD_PRESETS[selectedCloud]?.needsEndpoint ||
+      endpoint.trim() === (savedEndpoint || ''));
+  const selectedIsActive = isCloud && brain?.provider === selectedCloud;
 
   return (
     <section className={compact ? 'brain-panel compact' : 'brain-panel'}>
@@ -294,7 +317,8 @@ export function BrainPicker({
         </Tabs.Content>
         <Tabs.Content value="cloud" className="card-stack">
           <div className="provider-pills" role="group" aria-label="Cloud provider">
-            {Object.entries(CLOUD_PRESETS).map(([id, meta]) => {
+            {visibleProviders.map(id => {
+              const meta = CLOUD_PRESETS[id];
               const linked = connectedList.some(p => p.id === id);
               const active = isCloud && brain?.provider === id;
               return (
@@ -314,6 +338,16 @@ export function BrainPicker({
                 </button>
               );
             })}
+            {!showMoreCloud && !moreHasSaved && (
+              <button
+                type="button"
+                className="pill-choice"
+                disabled={!!busy}
+                onClick={() => setShowMoreCloud(true)}
+              >
+                More…
+              </button>
+            )}
           </div>
 
           <div className="disclosure-box">
@@ -451,34 +485,40 @@ export function BrainPicker({
                 </details>
               )}
               <div className="inline">
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={
-                    !!busy ||
-                    ((CLOUD_PRESETS[selectedCloud]?.needsEndpoint || selectedCloud === 'Tinfoil') &&
-                      !modelId.trim()) ||
-                    (CLOUD_PRESETS[selectedCloud]?.needsEndpoint && !endpoint.trim()) ||
-                    (!selectedConnected && !apiKey.trim())
-                  }
-                  onClick={() => void saveCloudKey()}
-                >
-                  {busy === 'save'
-                    ? 'Saving…'
-                    : consentChecked
-                      ? `Use ${CLOUD_PRESETS[selectedCloud]?.label}`
-                      : 'Save key'}
-                </button>
-                {selectedConnected &&
-                  !(isCloud && brain?.provider === selectedCloud) && (
-                    <button
-                      type="button"
-                      disabled={!!busy || !consentChecked}
-                      onClick={() => void switchMode('cloud', selectedCloud)}
-                    >
-                      Activate
-                    </button>
-                  )}
+                {unchangedSaved && !selectedIsActive ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!!busy || !consentChecked}
+                    onClick={() => void switchMode('cloud', selectedCloud)}
+                  >
+                    {busy === 'switch'
+                      ? 'Switching…'
+                      : `Use ${CLOUD_PRESETS[selectedCloud]?.label}`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={
+                      !!busy ||
+                      (unchangedSaved && selectedIsActive) ||
+                      ((CLOUD_PRESETS[selectedCloud]?.needsEndpoint || selectedCloud === 'Tinfoil') &&
+                        !modelId.trim()) ||
+                      (CLOUD_PRESETS[selectedCloud]?.needsEndpoint && !endpoint.trim()) ||
+                      (!selectedConnected && !apiKey.trim())
+                    }
+                    onClick={() => void saveCloudKey()}
+                  >
+                    {busy === 'save'
+                      ? 'Saving…'
+                      : unchangedSaved && selectedIsActive
+                        ? `Using ${CLOUD_PRESETS[selectedCloud]?.label}`
+                        : consentChecked
+                          ? `Use ${CLOUD_PRESETS[selectedCloud]?.label}`
+                          : 'Save key'}
+                  </button>
+                )}
                 {selectedConnected && (
                   <button
                     type="button"

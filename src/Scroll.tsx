@@ -216,14 +216,14 @@ export function Scroll({
       name="What Beside knows"
       margin={
         <>
-          <button onClick={teach}>
-            {data.firstCorrection ? 'Continue your correction' : 'Teach a correction'}
-          </button>
           {!version && (
-            <button onClick={() => add(!adding)}>
-              {adding ? 'Cancel' : 'Write an entry'}
+            <button className="primary btn-sm" onClick={() => add(!adding)}>
+              {adding ? 'Cancel' : 'Add a preference'}
             </button>
           )}
+          <button onClick={teach}>
+            {data.firstCorrection ? 'Continue correction' : 'Teach a correction'}
+          </button>
         </>
       }
     >
@@ -261,7 +261,7 @@ export function Scroll({
         <label className="timeline">
           <span>{day(versions[0].date)}</span>
           <input
-            aria-label="Scroll history"
+            aria-label="Memory history"
             type="range"
             min={0}
             max={versions.length}
@@ -296,15 +296,22 @@ export function Scroll({
             </select>
           </label>
           <label>
-            Your sentence
+            Preference or note
             <textarea
               value={draft}
+              placeholder="e.g. Keep replies direct and skip filler"
               required
               onChange={e => set(e.target.value)}
+              onKeyDown={e => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && draft.trim()) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               autoFocus
             />
           </label>
-          <button className="primary">Save to memory</button>
+          <button className="primary">Save to Memory</button>
         </form>
       )}
       {!version && data.proposals.length > 0 && (
@@ -366,8 +373,8 @@ export function Scroll({
           <div className="empty">
             <h2>A place for what holds true.</h2>
             <p>
-              Write a sentence about how you work, or let a reading bring a
-              pattern here for your seal.
+              Add a preference about how you work, or let Beside learn patterns
+              from your chats and screens for you to approve.
             </p>
           </div>
         )}

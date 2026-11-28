@@ -53,7 +53,7 @@ export function Mirror({data, act}: {data: Row; act: Action}) {
   const quote = (value: string) =>
     '“' + value.trim().replace(/[.!?。！？]?$/u, end => end || '.') + '”';
   return (
-    <Page name="Mirror" margin={<time>The past seven days</time>}>
+    <Page name="Predictions" margin={<time>The past seven days</time>}>
       <p className="weekly-score">
         {week.length
           ? `${wins} of ${week.length} scored guesses matched.`
@@ -240,14 +240,14 @@ export function Mirror({data, act}: {data: Row; act: Action}) {
             <p>
               {latest ? (
                 <>
-                  Your Scroll has{' '}
+                  Memory has{' '}
                   {changes.length === 1
                     ? 'one new or revised entry'
                     : changes.length + ' new or revised entries'}{' '}
                   this week. The latest reads {quote(latest.text)}{' '}
                 </>
               ) : (
-                <>None of the current Scroll entries changed this week. </>
+                <>None of your Memory entries changed this week. </>
               )}
               {week.length ? (
                 <>
@@ -296,7 +296,7 @@ export function Mirror({data, act}: {data: Row; act: Action}) {
           )}
           {ghost.length > 0 && (
             <p>
-              Ghost ink · {ghost.filter(v => v.grade === 3).length} accepted of{' '}
+              Writing suggestions · {ghost.filter(v => v.grade === 3).length} accepted of{' '}
               {ghost.length} shown.
             </p>
           )}

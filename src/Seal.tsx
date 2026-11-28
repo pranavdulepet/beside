@@ -131,23 +131,30 @@ function Agent({a, act, log}: {a: Row; act: Action; log: Row[]}) {
       {a.permission === 'Answer for me' && (
         <AnswerReviews agent={a} log={log} update={update} />
       )}
-      <label>
-        Line for {a.name}’s instructions
-        <textarea
-          readOnly
-          rows={2}
-          value={instructions[a.permission]}
-          onFocus={e => e.currentTarget.select()}
-        />
-      </label>
-      <small>MCP server · {a.serverName || 'beside'}</small>
+      <details>
+        <summary>Setup details</summary>
+        <div className="card-stack">
+          <label>
+            Line for {a.name}’s instructions
+            <textarea
+              readOnly
+              rows={2}
+              value={instructions[a.permission]}
+              onFocus={e => e.currentTarget.select()}
+            />
+          </label>
+          <small>MCP server · {a.serverName || 'beside'}</small>
+          <div className="action-row">
+            <button
+              className="btn-sm"
+              onClick={() => act('connect', {name: a.name}).catch(() => {})}
+            >
+              Repair connection
+            </button>
+          </div>
+        </div>
+      </details>
       <div className="action-row">
-        <button
-          className="btn-sm"
-          onClick={() => act('connect', {name: a.name}).catch(() => {})}
-        >
-          Repair connection
-        </button>
         <button
           className={remove ? 'btn-danger btn-sm' : 'btn-sm'}
           onClick={() =>
@@ -280,10 +287,10 @@ export function Seal({
         <ConnectAgents data={data} act={act} />
       </section>
       <section>
-        <h2>Morning digest</h2>
+        <h2>Recent activity</h2>
         {!digest.length ? (
           <p className="muted">
-            Questions and answers from your agents will appear here.
+            When connected tools read your memory or ask questions, they’ll show up here.
           </p>
         ) : (
           digest.map((v: Row) => (

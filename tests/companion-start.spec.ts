@@ -38,7 +38,7 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
   const earlier = async () => {
     await page.getByRole('button', {name:'What Beside knows'}).click();
     await nav.getByRole('button', {name:'Sources'}).click();
-    await page.getByText('Earlier notes and mail', {exact:true}).click();
+    await page.getByText('Notes, Mail & folders', {exact:true}).click();
   };
   try {
     await book.rpc('companionSetup', {step:'ready'});
@@ -59,7 +59,7 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
     await page.evaluate(old => localStorage.setItem('beside.floating.chats',JSON.stringify([old])), chat);
     await page.reload();
     await page.getByRole('button', {name:'What Beside knows'}).click();
-    await nav.getByRole('button', {name:'History'}).click();
+    await nav.getByRole('button', {name:'Chats'}).click();
     await page.getByRole('button', {name:'Import earlier chats'}).click();
     await page.getByRole('button', {name:/Picnic planning/}).click();
     const field = page.getByRole('textbox', {name:'Follow up'});

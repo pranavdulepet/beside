@@ -11,20 +11,20 @@ const pages = {
   },
   review: {
     title: 'Is this what you meant?',
-    note: 'Edit the sentence until it sounds like you. Your seal keeps it in your notebook.',
-    action: 'Keep this sentence',
+    note: 'Edit the sentence until it sounds right, then save it to Memory.',
+    action: 'Keep & test it',
     pending: 'Saving…',
   },
   guess: {
     title: 'Where would this come up again?',
-    note: 'Give Beside a related decision. Leave your answer for the next page.',
+    note: 'Give Beside a related decision to test what it learned.',
     action: 'Make a guess',
     pending: 'Writing the guess…',
   },
   choose: {
     title: 'What would you choose?',
-    note: 'Beside has sealed its guess. Write your own decision to open it.',
-    action: 'Open the seal',
+    note: 'Beside has saved its guess. Write your own decision to reveal it.',
+    action: 'Reveal guess',
     pending: 'Opening…',
   },
   reveal: {
@@ -167,6 +167,7 @@ export function FirstCorrection({
               aria-label="Your decision"
               autoFocus
               maxLength={1600}
+              placeholder="What you would decide…"
               value={actual}
               onChange={e => decide(e.target.value)}
             />
@@ -207,9 +208,24 @@ export function FirstCorrection({
         >
           <Stroke points={data.mark} />
           <span>
-            {busy ? page.pending : score ? 'Open the Desk' : page.action}
+            {busy ? page.pending : score ? 'Open Chat' : page.action}
           </span>
         </button>
+        {reviewing && (
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || disabled}
+            onClick={() =>
+              void run(async () => {
+                await act('keepCorrection', {id: lesson.id, text: rule});
+                await finish();
+              })
+            }
+          >
+            Save & done
+          </button>
+        )}
         {reviewing && (
           <button
             type="button"

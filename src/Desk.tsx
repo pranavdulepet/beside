@@ -251,14 +251,19 @@ export function Desk({
             day: 'numeric',
           })}
         </time>
-        <button onClick={() => replyToCorrect ? correctReply(replyToCorrect) : teach()}>
-          {data.firstCorrection
-            ? 'Continue your correction'
-            : replyToCorrect ? 'Correct this reply' : 'Teach a correction'}
-        </button>
+        {(turns.length > 0 || text.trim()) && (
+          <button className="primary btn-sm" disabled={busy} onClick={() => switchSheet()}>
+            New chat
+          </button>
+        )}
         <button onClick={() => showArchive(!archive)}>
-          {archive ? 'Close sheets' : 'Sheets'} <small>⌘O</small>
+          {archive ? 'Close chats' : 'Chats'} <small>⌘O</small>
         </button>
+        {(data.firstCorrection || replyToCorrect) && (
+          <button onClick={() => replyToCorrect ? correctReply(replyToCorrect) : teach()}>
+            {data.firstCorrection ? 'Continue correction' : 'Correct last reply'}
+          </button>
+        )}
         {!data.chat?.networkClosed && (
           <label className="check">
             <input
@@ -276,15 +281,15 @@ export function Desk({
                 }
               }}
             />
-            {data.model?.runtime === 'ChatGPT'
-              ? 'Keep this sheet local'
-              : 'Keep this sheet offline'}
+            {data.brain?.mode === 'cloud' || data.model?.runtime === 'ChatGPT'
+              ? 'Keep this chat on this Mac'
+              : 'Private chat (offline)'}
           </label>
         )}
         {margin && (
-          <aside className="margin-note" aria-label="Goal from your Scroll">
+          <aside className="margin-note" aria-label="Goal from Memory">
             <small>
-              From your Scroll{margin.updated && ' · ' + day(margin.updated)}
+              From Memory{margin.updated && ' · ' + day(margin.updated)}
             </small>
             {margin.text}{' '}
             <button
@@ -305,7 +310,7 @@ export function Desk({
         {archive && (
           <div className="archive rows">
             <button disabled={busy} onClick={() => switchSheet()}>
-              ＋ New sheet
+              ＋ New chat
             </button>
             {data.sheets.map((s: Row) => (
               <button
@@ -506,7 +511,7 @@ export function Desk({
           <aside className="import-offer">
             <p>
               This question is sensitive and there is no local model connected.
-              Send only the following words to OpenAI?
+              Send only the following words to {data.brain?.providerLabel || 'OpenAI'}?
             </p>
             <blockquote>{reviewQuestion}</blockquote>
             <button disabled={busy} onClick={() => send(reviewQuestion)}>
@@ -527,7 +532,7 @@ export function Desk({
             aria-label="Desk sheet"
             aria-keyshortcuts="Enter Shift+Enter"
             autoFocus
-            placeholder={turns.length ? 'And then…' : 'What’s on your mind?'}
+            placeholder={turns.length ? 'Ask a follow-up…' : 'What’s on your mind?'}
             disabled={busy}
             ref={field}
             spellCheck
@@ -593,7 +598,7 @@ export function Desk({
           </div>
         )}
         {!privateSheet &&
-          data.model?.runtime === 'ChatGPT' &&
+          (data.brain?.mode === 'cloud' || data.model?.runtime === 'ChatGPT') &&
           (files.length > 0 || turns.some(t => t.files?.length)) && (
             <label className="check">
               <input
@@ -601,7 +606,7 @@ export function Desk({
                 checked={shareFiles}
                 onChange={e => share(e.target.checked)}
               />
-              Share file excerpts and image previews with OpenAI for this reply
+              Share file excerpts and image previews with {data.brain?.providerLabel || 'OpenAI'} for this reply
             </label>
           )}
         {readingFile && <small role="status">Reading on this Mac…</small>}
@@ -656,7 +661,7 @@ export function Desk({
                 <Stroke points={data.mark} />
               </button>
               <span>
-                {sealed.actual ? 'Opened guess' : 'Sealed guess'}
+                {sealed.actual ? 'Revealed guess' : 'Hidden guess'}
                 <small>
                   {sealed.actual
                     ? 'Your decision is recorded.'
@@ -677,12 +682,13 @@ export function Desk({
                     Your decision
                     <input
                       required
+                      placeholder="What you decided…"
                       value={actual}
                       onChange={e => setActual(e.target.value)}
                       autoFocus
                     />
                   </label>
-                  <button className="primary">Break the seal</button>
+                  <button className="primary">Reveal guess</button>
                 </form>
               ) : (
                 <>
@@ -690,8 +696,7 @@ export function Desk({
                   <p className="muted">You decided · {sealed.actual}</p>
                   {verdict ? (
                     <p className="small">
-                      {verdict.grade >= 2 ? 'A match' : 'A miss'} · in the
-                      Mirror
+                      {verdict.grade >= 2 ? 'Matched' : 'Missed'} · saved to Predictions
                     </p>
                   ) : (
                     <div className="inline">
@@ -730,7 +735,7 @@ export function Desk({
                 }
               }}
             >
-              {busy ? 'Folding the guess…' : 'Seal a guess'}
+              {busy ? 'Saving guess…' : 'Test Beside’s guess'}
             </button>
           )
         )}

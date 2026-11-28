@@ -76,83 +76,91 @@ export function Sources({
         ))}
       </div>
       <div className="inline">
-        <button onClick={() => act('pickSource', {kind: 'export'})}>
+        <button className="btn-sm" onClick={() => act('pickSource', {kind: 'export'})}>
           Import chat export
         </button>
         {confirmRemove && (
-          <button onClick={() => act('pickSource', {kind: 'folder'})}>
-            Choose notes folder
+          <button className="btn-sm" onClick={() => act('pickSource', {kind: 'folder'})}>
+            Add notes folder
           </button>
         )}
-        {!request && (
-          <button onClick={() => void act('exportLink').catch(() => {})}>
-            Request ChatGPT history ↗
-          </button>
-        )}
-        <button
-          onClick={() =>
-            void act('exports')
-              .then(load)
-              .catch(() => {})
-          }
-        >
-          Find downloaded exports
-        </button>
       </div>
-      {!request && (
-        <p className="small">
-          Requesting history lets Beside look for the ZIP in Downloads. You choose
-          whether to add it.
-        </p>
-      )}
       <ExportArrival request={request} act={act} />
-      {exports?.length === 0 && (
-        <p className="small" role="status">
-          No new chat exports found in Downloads.
-        </p>
-      )}
-      {exports
-        ?.filter(
-          v =>
-            !sources.some(s => s.path === v.path) &&
-            !request?.offers?.some((r: Row) => r.path === v.path),
-        )
-        .map(v => (
-          <button
-            className="row export-name"
-            key={v.path}
-            onClick={() =>
-              void act('acceptExport', {path: v.path})
-                .then(() => load(null))
-                .catch(() => {})
-            }
-          >
-            Add {v.name} to Beside
-          </button>
-        ))}
-      {confirmRemove && !sources.some(s => s.id === 'messages') && (
-        <details>
-          <summary>Include sent Messages</summary>
-          <p className="small">
-            Reads your sent texts and the preceding message in each
-            conversation. This source requires Full Disk Access and stays local.
-          </p>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={showMessages}
-              onChange={e => consent(e.target.checked)}
-            />
-            Include my sent Messages
-          </label>
-          <button
-            disabled={!showMessages}
-            onClick={() => act('messages', {consent: true})}
-          >
-            Add Messages
-          </button>
-        </details>
-      )}
+      <details>
+        <summary>More import options</summary>
+        <div className="card-stack">
+          <div className="inline">
+            {!request && (
+              <button className="btn-sm" onClick={() => void act('exportLink').catch(() => {})}>
+                Request ChatGPT history ↗
+              </button>
+            )}
+            <button
+              className="btn-sm"
+              onClick={() =>
+                void act('exports')
+                  .then(load)
+                  .catch(() => {})
+              }
+            >
+              Scan Downloads for exports
+            </button>
+          </div>
+          {!request && (
+            <p className="small">
+              Requesting history lets Beside watch Downloads for your export ZIP. You choose whether to add it.
+            </p>
+          )}
+          {exports?.length === 0 && (
+            <p className="small" role="status">
+              No new chat exports found in Downloads.
+            </p>
+          )}
+          {exports
+            ?.filter(
+              v =>
+                !sources.some(s => s.path === v.path) &&
+                !request?.offers?.some((r: Row) => r.path === v.path),
+            )
+            .map(v => (
+              <button
+                className="row export-name"
+                key={v.path}
+                onClick={() =>
+                  void act('acceptExport', {path: v.path})
+                    .then(() => load(null))
+                    .catch(() => {})
+                }
+              >
+                Add {v.name} to Beside
+              </button>
+            ))}
+          {confirmRemove && !sources.some(s => s.id === 'messages') && (
+            <div className="card-stack">
+              <p className="small">
+                Optional: include your sent Apple Messages (requires Full Disk Access, stays on this Mac).
+              </p>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={showMessages}
+                  onChange={e => consent(e.target.checked)}
+                />
+                <span>Include my sent Messages</span>
+              </label>
+              <div>
+                <button
+                  className="btn-sm"
+                  disabled={!showMessages}
+                  onClick={() => act('messages', {consent: true})}
+                >
+                  Add Messages
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </details>
     </>
   );
 }
@@ -232,7 +240,7 @@ export function Onboarding({
           <h1>
             A mark of your own<span className="punct">.</span>
           </h1>
-          <p className="lede">Draw one stroke. It becomes your seal.</p>
+          <p className="lede">Draw one stroke. It becomes your mark.</p>
           <MarkPad
             save={async p => {
               await act('mark', {points: p});
@@ -347,8 +355,8 @@ export function Onboarding({
           ) : (
             <p className="lede">
               {data.sources.length
-                ? 'Your reading has no scorable blind predictions yet. The Mirror will show its sample size as evidence arrives.'
-                : 'Your first sheet is waiting. You can bring in past conversations from the Seal whenever you like.'}
+                ? 'Your reading has no scorable predictions yet. Predictions will appear in Memory as evidence arrives.'
+                : 'Your notebook is ready. You can bring in past conversations from Settings whenever you like.'}
             </p>
           )}
           {reading?.pending && (
@@ -367,7 +375,7 @@ export function Onboarding({
                   Try ten quick choices
                 </button>
               ) : choice.done ? (
-                <p>Your choices are waiting in the Scroll.</p>
+                <p>Your choices are saved in Memory.</p>
               ) : (
                 <>
                   <small>
@@ -414,7 +422,7 @@ export function Onboarding({
                 <div className="row" key={r.id}>
                   <span>{r.text}</span>
                   <button onClick={() => act('stamp', {id: r.id})}>
-                    Stamp
+                    Approve
                   </button>
                 </div>
               ))}
@@ -431,7 +439,7 @@ export function Onboarding({
             </details>
           )}
           <button className="primary" onClick={() => void finish(true)}>
-            Open the Desk
+            Open Chat
           </button>
         </>
       )}

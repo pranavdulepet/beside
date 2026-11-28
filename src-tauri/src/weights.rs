@@ -269,6 +269,11 @@ pub fn projector(s: &Store, model: &Value) -> Option<PathBuf> {
     .into_iter()
     .find(|p| p.metadata().is_ok_and(|m| m.len() == PROJECTOR.size))
 }
+pub fn vision_installed(s: &Store) -> bool {
+    let dest = spec(s, &PROJECTOR, "").dest;
+    dest.metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == PROJECTOR.size)
+}
 pub fn vision(s: &Store) -> Res<Value> {
     let url = format!(
         "https://huggingface.co/{}/resolve/{}/{}",
@@ -329,6 +334,13 @@ pub fn status(s: &Store) -> Value {
         "bytes": emb.saved(),
         "total": EMBEDDING.size,
         "installed": embedding_installed(s).is_some(),
+    });
+    let vis = spec(s, &PROJECTOR, "");
+    primary["vision"] = json!({
+        "label": PROJECTOR.label,
+        "bytes": vis.saved(),
+        "total": PROJECTOR.size,
+        "installed": vision_installed(s),
     });
     primary
 }

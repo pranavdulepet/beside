@@ -58,6 +58,18 @@ export function Models({
   const [downloading, setDownloading] = useState('');
   const choices: Row[] = download?.choices ?? (download ? [download] : []);
   const current = (model?.name || '').replace(/\.gguf$/, '');
+  const isSecondaryChoice = (m: Row) =>
+    /\(4-bit\)/i.test(m.label || '') &&
+    current !== m.file?.replace(/\.gguf$/, '') &&
+    !m.cached &&
+    !m.installedCopy;
+  const primaryChoices = choices.filter(m => !isSecondaryChoice(m));
+  const extraChoices = choices.filter(isSecondaryChoice);
+  const inklingReady =
+    /inkling/i.test(current) ||
+    choices.some(
+      m => /inkling/i.test(m.label || '') && (m.cached || m.installedCopy),
+    );
   const externalModels = (items || []).filter(
     m =>
       (!m.bytes || !fit?.memory || m.bytes * 1.3 + 3e9 < fit.memory) &&
@@ -78,44 +90,87 @@ export function Models({
     }
   }
 
+  function renderChoice(m: Row) {
+    const active = current === m.file?.replace(/\.gguf$/, '');
+    const existing = m.cached || m.installedCopy;
+    const space = existing || (fit?.freeDisk ?? 0) >= m.required;
+    const isLoading = working === 'gguf' && downloading === m.label;
+    return (
+      <div className="row" key={m.label}>
+        <span className="model-meta">
+          <span className="perm-name">{m.label}</span>
+          <small>{modelSubtitle(m, active)}</small>
+        </span>
+        {active ? (
+          <span className="perm-badge granted">✓ Active</span>
+        ) : (
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={!!working || !space || m.fits === false}
+            onClick={() =>
+              void selectModel(
+                m.installedCopy && !m.cached ? 'useInstalledModel' : 'downloadBundled',
+                {label: m.label},
+                m.label,
+              )
+            }
+          >
+            {isLoading
+              ? 'Installing…'
+              : !space
+                ? 'Low disk'
+                : existing
+                  ? 'Use'
+                  : m.bytes
+                    ? 'Resume'
+                    : 'Install'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <section aria-label="Local models" className="model-list">
-      {choices.map(m => {
-        const active = current === m.file?.replace(/\.gguf$/, '');
-        const existing = m.cached || m.installedCopy;
-        const space = existing || (fit?.freeDisk ?? 0) >= m.required;
-        const isLoading = working === 'gguf' && downloading === m.label;
-        return (
-          <div className="row" key={m.label}>
-            <span className="model-meta">
-              <span className="perm-name">{m.label}</span>
-              <small>{modelSubtitle(m, active)}</small>
-            </span>
-            {active ? (
-              <span className="perm-badge granted">✓ Active</span>
-            ) : (
-              <button
-                type="button"
-                className="btn-sm"
-                disabled={!!working || !space || m.fits === false}
-                onClick={() =>
-                  void selectModel(m.installedCopy && !m.cached ? 'useInstalledModel' : 'downloadBundled', {label: m.label}, m.label)
+      {primaryChoices.map(renderChoice)}
+
+      {inklingReady && download?.vision && (
+        <div className="row">
+          <span className="model-meta">
+            <span className="perm-name">Screen vision · Inkling</span>
+            <small>
+              {download.vision.installed
+                ? 'Ready on this Mac · reads screenshots locally'
+                : `${Math.round(download.vision.total / 1e6)} MB download · lets Inkling see screenshots`}
+            </small>
+          </span>
+          {download.vision.installed ? (
+            <span className="perm-badge granted">✓ Active</span>
+          ) : (
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={!!working}
+              onClick={async () => {
+                setDownloading('Screen vision');
+                busy('gguf');
+                note('');
+                try {
+                  await act('activityVision');
+                  note('Screen vision ready on this Mac.');
+                } catch (e) {
+                  note(String(e));
+                } finally {
+                  busy('');
                 }
-              >
-                {isLoading
-                  ? 'Installing…'
-                  : !space
-                    ? 'Low disk'
-                    : existing
-                      ? 'Use'
-                      : m.bytes
-                        ? 'Resume'
-                        : 'Install'}
-              </button>
-            )}
-          </div>
-        );
-      })}
+              }}
+            >
+              {working === 'gguf' && downloading === 'Screen vision' ? 'Installing…' : 'Install'}
+            </button>
+          )}
+        </div>
+      )}
 
       {download?.embedding && (
         <div className="row">
@@ -123,7 +178,7 @@ export function Models({
             <span className="perm-name">Semantic memory · {download.embedding.label}</span>
             <small>
               {download.embedding.installed
-                ? 'Active on this Mac · dense vector recall'
+                ? 'Active on this Mac · sharper recall'
                 : `${Math.round(download.embedding.total / 1e6)} MB download · sharper recall`}
             </small>
           </span>
@@ -164,12 +219,13 @@ export function Models({
         </div>
       ))}
 
-      {externalModels.filter(m => current !== m.name).length > 0 && (
+      {(externalModels.filter(m => current !== m.name).length > 0 || extraChoices.length > 0) && (
         <details>
           <summary>
-            More on this Mac ({externalModels.filter(m => current !== m.name).length})
+            More local models ({externalModels.filter(m => current !== m.name).length + extraChoices.length})
           </summary>
           <div className="details-body">
+            {extraChoices.map(renderChoice)}
             {externalModels
               .filter(m => current !== m.name)
               .map(m => (

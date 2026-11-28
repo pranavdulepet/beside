@@ -432,27 +432,27 @@ fn run() -> Res<()> {
         .setup(move |app| {
             selection::enable(app.handle());
             let show_item = MenuItem::with_id(app, "open", "Open notebook", true, None::<&str>)?;
-            let fresh = MenuItem::with_id(app, "fresh", "New Desk Sheet", true, None::<&str>)?;
+            let fresh = MenuItem::with_id(app, "fresh", "New notebook chat", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Beside", true, None::<&str>)?;
             let ask = MenuItem::with_id(
                 app,
                 "askactivity",
-                "Ask about this Mac   ⌥⇧Space",
+                "Ask Beside   ⌥⇧Space",
                 true,
                 None::<&str>,
             )?;
-            let toggle = MenuItem::with_id(app, "observe", "Activity paused", false, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "observe", "Screen memory paused", false, None::<&str>)?;
             let exclude = MenuItem::with_id(
                 app,
                 "exclude-active",
-                "Exclude current source",
+                "Exclude current app",
                 false,
                 None::<&str>,
             )?;
             let controls = MenuItem::with_id(
                 app,
                 "activity-controls",
-                "Activity sources and privacy…",
+                "Sources & privacy…",
                 true,
                 None::<&str>,
             )?;

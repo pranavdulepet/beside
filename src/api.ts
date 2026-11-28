@@ -3,8 +3,6 @@ export type Row = Record<string, any>;
 export type Action = (name: string, args?: Row) => Promise<any>;
 export const call: Action = (operation, args = {}) =>
   invoke('notebook', {operation, args});
-export const places = ['Desk', 'Scroll', 'Mirror', 'Seal'] as const;
-export type Place = (typeof places)[number];
 export const sections: Record<string, string> = {
   deciding: 'How you decide',
   writing: 'How you write',
