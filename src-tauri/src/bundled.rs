@@ -14,6 +14,7 @@ struct Running {
     port: u16,
     token: String,
     last: Instant,
+    ready: bool,
     prewarmed: bool,
 }
 // Serialize model switches and requests. Keep ownership of the child available
@@ -230,22 +231,14 @@ pub(crate) fn format_inkling_prompt(
     instruction: &str,
     turns: &[crate::brain::ChatTurn],
     input: &Value,
-    effort: crate::brain::ThinkingEffort,
+    _effort: crate::brain::ThinkingEffort,
 ) -> String {
     let escape = |s: &str| s.replace('<', "\\u003c");
-    // Keep follow-up turns on level 0 so the cached KV prefix stays valid across turns;
-    // scale effort on fresh analytical/deep questions for Inkling's looped layers.
-    let effort_str = if !turns.is_empty() {
-        "0"
-    } else {
-        match effort {
-            crate::brain::ThinkingEffort::Fast => "0",
-            crate::brain::ThinkingEffort::Balanced => "0.25",
-            crate::brain::ThinkingEffort::Deep => "0.5",
-        }
-    };
+    // Inkling's 3x loop count is fixed (48 effective layers) and llama-server runs with
+    // --reasoning off on /completion; keeping effort at 0 with the text channel seeded
+    // prevents raw thought leakage into visible replies and keeps the KV prefix hot across turns.
     let mut prompt = format!(
-        "<|message_system|><|content_text|>{instruction}<|end_message|><|message_system|><|content_text|>Thinking effort level: {effort_str}<|end_message|>"
+        "<|message_system|><|content_text|>{instruction}<|end_message|><|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
     );
     for turn in turns {
         let u = escape(&turn.user);
@@ -361,7 +354,10 @@ pub fn warm_prefix(cfg: &Value, system_prefix: &str) -> Res<()> {
     if !is_inkling(cfg) {
         return warm(cfg);
     }
-    let already_warm = RUNNING.lock().unwrap().as_ref().is_some_and(|r| r.prewarmed);
+    let target_path = cfg["path"].as_str().map(Path::new);
+    let already_warm = RUNNING.lock().unwrap().as_ref().is_some_and(|r| {
+        r.ready && r.prewarmed && target_path.is_some_and(|p| r.path == p)
+    });
     if already_warm {
         return warm(cfg);
     }
@@ -376,12 +372,15 @@ pub fn warm_prefix(cfg: &Value, system_prefix: &str) -> Res<()> {
             "temperature": 0,
             "cache_prompt": true
         });
-        let _ = http
+        if http
             .post(&format!("http://127.0.0.1:{port}/completion"))
             .set("Authorization", &format!("Bearer {token}"))
-            .send_json(body);
-        if let Some(r) = RUNNING.lock().unwrap().as_mut() {
-            r.prewarmed = true;
+            .send_json(body)
+            .is_ok()
+        {
+            if let Some(r) = RUNNING.lock().unwrap().as_mut() {
+                r.prewarmed = true;
+            }
         }
         Ok(())
     })
@@ -391,7 +390,7 @@ pub(crate) fn embedding_ready(path: &Path) -> bool {
     EMBED_RUNNING.try_lock().ok().is_some_and(|mut state| {
         state
             .as_mut()
-            .is_some_and(|r| r.path == path && r.child.try_wait().ok() == Some(None))
+            .is_some_and(|r| r.ready && r.path == path && r.child.try_wait().ok() == Some(None))
     })
 }
 
@@ -441,11 +440,12 @@ fn with_server<T>(cfg: &Value, request: impl FnOnce(&ureq::Agent, u16, &str) -> 
     if crate::quitting() {
         return Err("Beside is quitting.".into());
     }
-    let live = state.as_mut().is_some_and(|r| {
+    let live_same = state.as_mut().is_some_and(|r| {
         r.path == path
             && (r.projector == projector || (projector.is_none() && r.projector.is_some()))
             && r.child.try_wait().ok() == Some(None)
     });
+    let live_ready = live_same && state.as_ref().is_some_and(|r| r.ready);
     static LOCAL_POOL: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
         ureq::AgentBuilder::new()
             .redirects(0)
@@ -454,111 +454,79 @@ fn with_server<T>(cfg: &Value, request: impl FnOnce(&ureq::Agent, u16, &str) -> 
             .build()
     });
     let h = &*LOCAL_POOL;
-    if !live && warm_only {
+    if !live_ready && warm_only {
         return Err("The embedding model is cold.".into());
     }
-    if !live {
-        stop(&mut state);
-        let pidfile = base.join(if embedding {
-            "embedding.pid"
+    if !live_ready {
+        let (port, token, pidfile, keyfile, server, mut retried_baseline) = if live_same {
+            // A previous turn cancelled while the server was still loading weights.
+            // Reuse the loading child and wait for /health instead of spawning a duplicate.
+            let r = state.as_ref().unwrap();
+            let port = r.port;
+            let token = r.token.clone();
+            drop(state);
+            let pidfile = base.join(if embedding { "embedding.pid" } else { "runtime.pid" });
+            let keyfile = base.join(if embedding { "embedding.key" } else { "runtime.key" });
+            let server = binary()?;
+            (port, token, pidfile, keyfile, server, true)
         } else {
-            "runtime.pid"
-        });
-        let server = binary()?;
-        let keyfile = base.join(if embedding {
-            "embedding.key"
-        } else {
-            "runtime.key"
-        });
-        if let Ok(old) = std::fs::read_to_string(&pidfile) {
-            if let Ok(pid) = old.trim().parse::<u32>() {
-                // A PID can be reused after a crash. Only clean up the helper launched
-                // with this notebook's private keyfile and the packaged executable.
-                if let Ok(out) = Command::new("/bin/ps")
-                    .args(["-ww", "-p", &pid.to_string(), "-o", "command="])
-                    .output()
-                {
-                    let command = String::from_utf8_lossy(&out.stdout);
-                    let owns = command
-                        .trim_start()
-                        .starts_with(&format!("{} ", server.display()))
-                        && command.contains(&format!(" --api-key-file {} -m ", keyfile.display()));
-                    if owns {
-                        let _ = Command::new("/bin/kill")
-                            .args(["-TERM", &pid.to_string()])
-                            .status();
+            stop(&mut state);
+            let pidfile = base.join(if embedding {
+                "embedding.pid"
+            } else {
+                "runtime.pid"
+            });
+            let server = binary()?;
+            let keyfile = base.join(if embedding {
+                "embedding.key"
+            } else {
+                "runtime.key"
+            });
+            if let Ok(old) = std::fs::read_to_string(&pidfile) {
+                if let Ok(pid) = old.trim().parse::<u32>() {
+                    // A PID can be reused after a crash. Only clean up the helper launched
+                    // with this notebook's private keyfile and the packaged executable.
+                    if let Ok(out) = Command::new("/bin/ps")
+                        .args(["-ww", "-p", &pid.to_string(), "-o", "command="])
+                        .output()
+                    {
+                        let command = String::from_utf8_lossy(&out.stdout);
+                        let owns = command
+                            .trim_start()
+                            .starts_with(&format!("{} ", server.display()))
+                            && command.contains(&format!(" --api-key-file {} -m ", keyfile.display()));
+                        if owns {
+                            let _ = Command::new("/bin/kill")
+                                .args(["-TERM", &pid.to_string()])
+                                .status();
+                        }
                     }
                 }
             }
-        }
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .msg()?
-            .local_addr()
-            .msg()?
-            .port();
-        let token = id() + &id();
-        atomic(&keyfile, token.as_bytes())?;
-        let spawn_server = |optimized: bool| -> Res<Child> {
-            let ctx = if embedding {
-                "4096"
-            } else if optimized {
-                "16384"
-            } else {
-                "8192"
-            };
-            let mut cmd = Command::new(&server);
-            cmd.args([
-                "--host",
-                "127.0.0.1",
-                "--port",
-                &port.to_string(),
-                "-c",
-                ctx,
-                "--parallel",
-                "1",
-                // Short classification and readiness requests need their budget for visible output.
-                "--reasoning",
-                "off",
-                "--no-webui",
-                "--offline",
-                "--api-key-file",
-            ])
-            .arg(&keyfile)
-            .arg("-m")
-            .arg(&path);
-            if embedding {
-                cmd.args(["--embedding", "--pooling", "mean"]);
-            } else if optimized {
-                // Keep native f16 KV cache (faster on Apple Silicon Metal and required for
-                // Inkling's hybrid SSM/gated-delta-net checkpoint caching) with 16K context.
-                cmd.args(["-fa", "auto"]);
-            }
-            cmd.args(
-                projector
-                    .iter()
-                    .flat_map(|p| [std::ffi::OsStr::new("--mmproj"), p.as_os_str()]),
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .msg()
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .msg()?
+                .local_addr()
+                .msg()?
+                .port();
+            let token = id() + &id();
+            atomic(&keyfile, token.as_bytes())?;
+            let child = spawn_llama(&server, port, &keyfile, &path, projector.as_deref(), embedding, !embedding)?;
+            let _ = atomic(&pidfile, child.id().to_string().as_bytes());
+            *state = Some(Running {
+                child,
+                projector: projector.clone(),
+                path: path.clone(),
+                port,
+                token: token.clone(),
+                last: Instant::now(),
+                ready: false,
+                prewarmed: false,
+            });
+            drop(state);
+            (port, token, pidfile, keyfile, server, embedding)
         };
-        let mut child = spawn_server(!embedding)?;
-        let _ = atomic(&pidfile, child.id().to_string().as_bytes());
-        *state = Some(Running {
-            child,
-            projector: projector.clone(),
-            path: path.clone(),
-            port,
-            token: token.clone(),
-            last: Instant::now(),
-            prewarmed: false,
-        });
-        drop(state);
         // Wait for readiness; if optimized KV flags are unsupported by a custom runtime
         // binary and the server exits immediately, transparently fall back to baseline flags.
-        let mut retried_baseline = embedding;
         let start = Instant::now();
         loop {
             if crate::brain::turn_cancelled() {
@@ -576,7 +544,7 @@ fn with_server<T>(cfg: &Value, request: impl FnOnce(&ureq::Agent, u16, &str) -> 
             if exited {
                 if !retried_baseline {
                     retried_baseline = true;
-                    child = spawn_server(false)?;
+                    let child = spawn_llama(&server, port, &keyfile, &path, projector.as_deref(), embedding, false)?;
                     let _ = atomic(&pidfile, child.id().to_string().as_bytes());
                     let mut state = running.lock().unwrap();
                     *state = Some(Running {
@@ -586,16 +554,24 @@ fn with_server<T>(cfg: &Value, request: impl FnOnce(&ureq::Agent, u16, &str) -> 
                         port,
                         token: token.clone(),
                         last: Instant::now(),
+                        ready: false,
                         prewarmed: false,
                     });
                     continue;
                 }
+                let mut state = running.lock().unwrap();
+                *state = None;
                 return Err("The local runtime could not load this model.".into());
             }
             if h.get(&format!("http://127.0.0.1:{port}/health"))
                 .call()
                 .is_ok()
             {
+                let mut state = running.lock().unwrap();
+                if let Some(r) = state.as_mut() {
+                    r.ready = true;
+                    r.last = Instant::now();
+                }
                 break;
             }
             std::thread::sleep(Duration::from_millis(120));
@@ -608,4 +584,59 @@ fn with_server<T>(cfg: &Value, request: impl FnOnce(&ureq::Agent, u16, &str) -> 
     let token = r.token.clone();
     drop(state);
     request(&h, port, &token)
+}
+
+fn spawn_llama(
+    server: &Path,
+    port: u16,
+    keyfile: &Path,
+    path: &Path,
+    projector: Option<&Path>,
+    embedding: bool,
+    optimized: bool,
+) -> Res<Child> {
+    let ctx = if embedding {
+        "4096"
+    } else if optimized {
+        "16384"
+    } else {
+        "8192"
+    };
+    let mut cmd = Command::new(server);
+    cmd.args([
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port.to_string(),
+        "-c",
+        ctx,
+        "--parallel",
+        "1",
+        // Short classification and readiness requests need their budget for visible output.
+        "--reasoning",
+        "off",
+        "--no-webui",
+        "--offline",
+        "--api-key-file",
+    ])
+    .arg(keyfile)
+    .arg("-m")
+    .arg(path);
+    if embedding {
+        cmd.args(["--embedding", "--pooling", "mean"]);
+    } else if optimized {
+        // Keep native f16 KV cache (faster on Apple Silicon Metal and required for
+        // Inkling's hybrid SSM/gated-delta-net checkpoint caching) with 16K context.
+        cmd.args(["-fa", "auto"]);
+    }
+    cmd.args(
+        projector
+            .iter()
+            .flat_map(|p| [std::ffi::OsStr::new("--mmproj"), p.as_os_str()]),
+    )
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .msg()
 }

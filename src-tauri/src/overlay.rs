@@ -305,6 +305,7 @@ pub fn resolve_highlights(
     }
 
     let q_tokens = guidance_tokens(question, app_name);
+    let answer_lower = cleaned.to_lowercase();
     let quoted: Vec<String> = QUOTED_LABEL
         .captures_iter(&cleaned)
         .map(|c| c[1].trim().to_lowercase())
@@ -327,6 +328,44 @@ pub fn resolve_highlights(
                 score += 120;
             } else if lbl.contains(q.as_str()) || q.contains(lbl.as_str()) {
                 score += 70;
+            }
+        }
+        if lbl.len() >= 4
+            && lbl.split_whitespace().count() <= 4
+            && answer_lower.contains(&lbl)
+            && !matches!(
+                lbl.as_str(),
+                "back" | "next" | "close" | "search" | "window" | "settings" | "main"
+            )
+        {
+            score += if lbl.contains(' ') { 95 } else { 65 };
+            let explicit_action = [
+                "click ",
+                "click the ",
+                "open ",
+                "open the ",
+                "select ",
+                "select the ",
+                "choose ",
+                "choose the ",
+                "toggle ",
+                "toggle the ",
+                "tap ",
+                "tap the ",
+                "press ",
+                "press the ",
+                "turn on ",
+                "enable ",
+            ]
+            .iter()
+            .any(|verb| answer_lower.contains(&format!("{verb}{lbl}")));
+            if explicit_action {
+                score += 110;
+            }
+            if answer_lower.contains(&format!("in {lbl} now"))
+                || answer_lower.contains(&format!("already in {lbl}"))
+            {
+                score -= 90;
             }
         }
         for tok in &q_tokens {
@@ -484,5 +523,39 @@ mod tests {
         assert_eq!(hits[0]["id"], "E2");
         assert_eq!(hits[0]["label"], "Automations");
         assert_eq!(hits[0]["x"], 24.0);
+    }
+
+    #[test]
+    fn resolves_unquoted_control_label_in_next_step_reply() {
+        let elements = vec![
+            json!({"id": "E1", "role": "button", "label": "Back", "region": "top bar", "x": 360.0, "y": 240.0, "w": 28.0, "h": 28.0}),
+            json!({"id": "E2", "role": "checkbox", "label": "Reduce motion", "region": "main area", "x": 800.0, "y": 300.0, "w": 42.0, "h": 24.0}),
+            json!({"id": "E3", "role": "checkbox", "label": "Auto-play animated images", "region": "main area", "x": 800.0, "y": 340.0, "w": 42.0, "h": 24.0}),
+        ];
+        let (_, hits) = resolve_highlights(
+            "I did that — look at my screen now and show me the next step.",
+            "You're in Motion now. Click Reduce motion in the main area to turn it on.",
+            &elements,
+            None,
+            "System Settings",
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["id"], "E2");
+        assert_eq!(hits[0]["label"], "Reduce motion");
+
+        let step2_elements = vec![
+            json!({"id": "E1", "role": "row", "label": "Accessibility", "region": "left sidebar", "x": 180.0, "y": 370.0, "w": 120.0, "h": 28.0}),
+            json!({"id": "E2", "role": "row", "label": "Motion", "region": "main area", "x": 520.0, "y": 590.0, "w": 120.0, "h": 28.0}),
+        ];
+        let (_, hits2) = resolve_highlights(
+            "I did that — look at my screen now and show me the next step.",
+            "You're in Accessibility now. Click Motion in the main area, then toggle Reduce motion on.",
+            &step2_elements,
+            None,
+            "System Settings",
+        );
+        assert_eq!(hits2.len(), 1);
+        assert_eq!(hits2[0]["id"], "E2");
+        assert_eq!(hits2[0]["label"], "Motion");
     }
 }

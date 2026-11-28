@@ -1379,6 +1379,14 @@ function relativeTime(ms: number) {
   if (hrs < 24) return `${hrs}h`;
   return new Date(ms).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
 }
+function cleanStreamingReply(text: string): string {
+  return text
+    .replace(/\[\[(?:point|tool):[^\]]*\]\]/gi, '')
+    .replace(/\[\[(?:(?:p(?:o(?:i(?:nt?)?)?)?|t(?:o(?:ol?)?)?)(?::[^\]]*)?)?\]?$/i, '')
+    .replace(/\[$/g, '')
+    .replace(/ +([.,])/g, '$1')
+    .trimEnd();
+}
 export function ActivitySheet({
   initialQuestion = '',
   close,
@@ -1590,8 +1598,9 @@ export function ActivitySheet({
   }
   async function reopenChat(selected: SavedChat) {
     const requestedAt = sequence.current;
-    const {epoch, chats: rows}: {epoch: unknown; chats: SavedChat[]} = await call('floatingChatSnapshot');
-    if (requestedAt !== sequence.current) return;
+    const snapshot = await call('floatingChatSnapshot');
+    if (requestedAt !== sequence.current || !snapshot || !Array.isArray(snapshot.chats)) return;
+    const {epoch, chats: rows}: {epoch: unknown; chats: SavedChat[]} = snapshot;
     const chat = rows.find(c => c.id === selected.id);
     if (!chat) {setChats(rows);return;}
     awaitingContext.current = false;
@@ -3005,9 +3014,9 @@ export function ActivitySheet({
                       {preview.quote && <blockquote>{preview.quote}</blockquote>}
                     </section>
                   )}
-                  {partial ? (
+                  {cleanStreamingReply(partial) ? (
                     <div className="assistant-stream">
-                      <Reply text={partial} />
+                      <Reply text={cleanStreamingReply(partial)} />
                     </div>
                   ) : (
                     <LiveStatus mark={capture?.mark}

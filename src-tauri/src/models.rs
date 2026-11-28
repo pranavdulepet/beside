@@ -9,7 +9,7 @@ fn agent(t: u64) -> &'static ureq::Agent {
         ureq::AgentBuilder::new()
             .redirects(0)
             .try_proxy_from_env(false)
-            .timeout_connect(Duration::from_millis(350))
+            .timeout_connect(Duration::from_millis(850))
             .timeout_read(Duration::from_secs(3))
             .build()
     });
@@ -265,6 +265,14 @@ pub(crate) fn consume_chat_tools(
             complete = true;
             break;
         }
+        if !ollama
+            && matches!(
+                event.pointer("/choices/0/finish_reason").and_then(Value::as_str),
+                Some("stop" | "tool_calls" | "length")
+            )
+        {
+            complete = true;
+        }
     }
     if complete && !tool_acc.is_empty() {
         let calls = tool_acc
@@ -304,6 +312,17 @@ mod streaming {
             assert_eq!(consume_chat(format!("{body}{end}").as_bytes(),ollama,40,&mut |d|pieces.push(d.to_owned())).unwrap(),"One two");
             assert_eq!(pieces,["One"," two"]);
         }
+        // OpenAI-compatible servers that close with finish_reason (without [DONE]) still succeed,
+        // while inline error payloads and overlong replies fail cleanly.
+        let finish_only = "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"},\"finish_reason\":\"stop\"}]}\n\n";
+        assert_eq!(consume_chat(finish_only.as_bytes(), false, 40, &mut |_| {}).unwrap(), "Done");
+        let err_stream = "data: {\"error\":{\"message\":\"OOM\"}}\n\ndata: [DONE]\n\n";
+        assert!(consume_chat(err_stream.as_bytes(), false, 40, &mut |_| {}).is_err());
+        let huge = format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{}\"}}}}]}}\n\ndata: [DONE]\n\n",
+            "x".repeat(400)
+        );
+        assert!(consume_chat(huge.as_bytes(), false, 10, &mut |_| {}).is_err());
     }
 }
 

@@ -26,7 +26,7 @@ Beside is a personal assistant for any app on your Mac. Press **⌥⇧Space** to
 
 - Check a line in TextEdit against two saved notes, read both passages, and update the sentence. [Writing](https://pranavdulepet.github.io/beside/#writing)
 - At airline checkout, Beside checks your packing list and arrival weather before telling you to skip the £41.49 extra bag. [Flight](https://pranavdulepet.github.io/beside/#flight)
-- Ask where Dark Mode is in System Settings. Beside highlights Appearance first, then points right to Dark. [Guidance](https://pranavdulepet.github.io/beside/#guidance)
-- Let ChatGPT read just your travel preferences to plan a Lisbon weekend. Personal notes stay private and every read is logged. [Agents](https://pranavdulepet.github.io/beside/#agents)
+- Ask where to turn on Reduce motion in System Settings. Beside points to Accessibility, then Motion, then the Reduce motion switch. [Guidance](https://pranavdulepet.github.io/beside/#guidance)
+- Let ChatGPT read just your travel and writing preferences to plan a 3-day Lisbon work trip. Personal notes stay private and every read is logged. [Agents](https://pranavdulepet.github.io/beside/#agents)
 
 [User guide](docs/guide.md) · [Walkthroughs](docs/walkthroughs.md) · [How it works](docs/architecture.md) · [Privacy & storage](docs/guide.md#where-your-data-lives) · [Security](SECURITY.md) · [Build from source](docs/development.md) · [Contribute](CONTRIBUTING.md) · [License](LICENSE) · [Credits](licenses/)

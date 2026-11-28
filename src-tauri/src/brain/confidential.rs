@@ -104,8 +104,14 @@ fn protocol(
     let mut answer = String::new();
     if let Some(body) = prompt {
         before_send()?;
+        if crate::brain::turn_cancelled() {
+            return Err("Cancelled.".into());
+        }
         writeln!(input, "{body}").msg()?;
         loop {
+            if crate::brain::turn_cancelled() {
+                return Err("Cancelled.".into());
+            }
             let record = frame(&mut reader)?;
             if record["done"] == true {
                 break;
@@ -177,5 +183,20 @@ mod tests {
         assert_eq!(answer, text);
         assert_eq!(text, "Hello");
         assert!(String::from_utf8(wire).unwrap().contains("synthetic"));
+
+        // Cooperative cancellation aborts confidential streaming immediately.
+        let _guard = crate::brain::TurnGuard::start();
+        crate::brain::cancel_turns();
+        let mut wire = Vec::new();
+        let err = protocol(
+            "fixture",
+            Some(json!({"input":"secret"})),
+            &mut wire,
+            b"{\"verified\":true}\n{\"delta\":\"Hi\"}\n{\"done\":true}\n".as_slice(),
+            || Ok(()),
+            &mut |_| panic!("cancelled confidential turn should not stream"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "Cancelled.");
     }
 }

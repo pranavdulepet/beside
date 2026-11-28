@@ -286,7 +286,8 @@ fn present_activity_sheet_with_origin(app: &tauri::AppHandle, anchor: serde_json
     tauri::async_runtime::spawn_blocking(move || {
         if brain::status(&store).is_ok_and(|s| s["mode"] == "local") {
             if let Some(cfg) = activity::private_model(&store).filter(|cfg| cfg["runtime"] == "Beside") {
-                let _ = bundled::warm_prefix(&cfg, activity::COMPANION_SYSTEM);
+                let prefix = format!("{}{}", activity::COMPANION_SYSTEM, agent_loop::TOOL_INSTRUCTIONS);
+                let _ = bundled::warm_prefix(&cfg, &prefix);
             }
         }
     });

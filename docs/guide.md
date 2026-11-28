@@ -6,7 +6,7 @@ Beside lives in two places: a **floating sheet** (**⌥⇧Space**) for quick que
 
 Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, and open it. You’ll need an Apple silicon Mac running macOS 14 or later. Because this build isn’t notarized by Apple yet, macOS may ask you to confirm it under **System Settings → Privacy & Security → Open Anyway**. [Download Beside](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip) · [Apple’s guide](https://support.apple.com/en-us/102445)
 
-1. **Choose a model.** Beside suggests a local model that fits your Mac (built-in downloads start at 16 GB of memory), or lets you connect Ollama, LM Studio, or your own GGUF file.
+1. **Choose a model.** Beside suggests a local model that fits your Mac (built-in downloads start at 16 GB of memory), or lets you connect Ollama, LM Studio, MLX, or your own GGUF file.
 2. **Choose screen access.** Pick **Turn on screen memory** to remember work across windows, **Only when I ask** for a one-time look when you press the shortcut, or **Keep it off**. You can change or pause this anytime in **Sources** or the menu bar.
 
 ## Asking from any app

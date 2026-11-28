@@ -248,7 +248,7 @@ flowchart TD
     mode -->|"Local (External)"| oss["models.rs -> Ollama :11434 / LM Studio :1234 / MLX :8080"]
     mode -->|"Cloud"| tier["resolve_cloud_model (cache-sticky auto tiering)"]
 
-    bnd -->|"Inkling 2 Mini"| ink["Direct /completion wire format + pre-warmed KV + effort 0 / 0.25 / 0.5"]
+    bnd -->|"Inkling 2 Mini"| ink["Direct /completion wire format + pre-warmed KV + effort 0"]
     bnd -->|"Gemma 4 12B / other"| chat["OpenAI-compat /v1/chat/completions"]
 
     tier --> priv["CloudGrant + cloud_input + privacy_bridge"]
@@ -286,16 +286,16 @@ Because Inkling 2 Mini runs 48 effective layers per prompt token, prefill latenc
 1. **Exact GGUF chat template on `/completion` ([bundled.rs](../src-tauri/src/bundled.rs)):** Multi-turn prompts serialize verbatim with Inkling's native turn delimiters:
    ```text
    <|message_system|><|content_text|>{system}<|end_message|>
-   <|message_system|><|content_text|>Thinking effort level: {0|0.25|0.5}<|end_message|>
+   <|message_system|><|content_text|>Thinking effort level: 0<|end_message|>
    <|message_user|><|content_text|>{turn_1_user}<|end_message|>
    <|message_model|><|content_text|>{turn_1_assistant}<|end_message|><|content_model_end_sampling|>
    <|message_user|><|content_text|>{turn_2_user}<|end_message|>
    <|message_model|>
    ```
-   Matching `<|end_message|><|content_model_end_sampling|>` byte-for-byte against `llama-server`'s slot cache preserves prefix alignment across turns (measured at 88% KV cache hit on Turn 2 on M4 Pro: 3,412 ms Turn 1 TTFT → 1,974 ms Turn 2 TTFT).
-2. **Background prefix pre-warming (`bundled::warm_prefix`):** Opening the floating sheet via `⌥⇧Space` immediately triggers a 0-token prefill of the static `COMPANION_SYSTEM` prompt in the background while the user types, yielding a 100% cached system prefix when Enter is pressed.
-3. **Cache-stable prompt layout ([activity.rs](../src-tauri/src/activity.rs)):** `COMPANION_SYSTEM` is a static constant. Volatile values such as the per-minute wall clock (`current_local_time`) live inside the user JSON payload rather than the system prompt, preventing minute-boundary KV invalidation.
-4. **Adaptive thinking effort (`brain::classify_effort`):** Every turn classifies as `Fast` (short lookups, simple questions), `Balanced` (general tasks), or `Deep` (code, debugging, architectural/multi-step analysis, or multi-turn coding). On Inkling this maps directly to looped thinking effort `0`, `0.25`, or `0.5`.
+   Matching `<|end_message|><|content_model_end_sampling|>` byte-for-byte against `llama-server`'s slot cache preserves prefix alignment across turns (88%+ KV cache hit on Turn 2).
+2. **Background prefix pre-warming (`bundled::warm_prefix`):** Opening the floating sheet via `⌥⇧Space` immediately triggers a 1-token prefill of the exact active companion system prefix (`COMPANION_SYSTEM + TOOL_INSTRUCTIONS`) in the background while the user types, yielding a hot KV cache hit on Turn 1 across both general and screen-memory asks.
+3. **Cache-stable prompt layout ([activity.rs](../src-tauri/src/activity.rs)):** Both general and screen-memory paths share the exact static `COMPANION_SYSTEM` prefix and keep it byte-identical across tool hops. Volatile values such as the per-minute wall clock (`current_local_time`) live inside the user JSON payload rather than the system prompt, preventing minute-boundary KV invalidation.
+4. **Adaptive thinking effort (`brain::classify_effort`):** Every turn classifies as `Fast`, `Balanced`, or `Deep`. Cloud providers map this to model tiering and reasoning budgets (e.g., Gemini `thinkingBudget` `0 / 1024 / 4096`), and response token budgets scale up (`Fast` / `Balanced >= 640` / `Deep >= 1024`). On Inkling 2 Mini (whose 3× loop count is fixed at 48 effective layers in the GGUF graph), `/completion` stays at `Thinking effort level: 0` with `<|content_text|>` seeded so raw chain-of-thought never leaks into visible replies and KV caches remain continuous across turns and tool hops.
 
 ### External Local Runtimes
 
@@ -372,8 +372,8 @@ sequenceDiagram
 | --- | --- | --- |
 | `search_web` | Exa primary → Brave (if configured) → DuckDuckGo fallback ([web_search.rs](../src-tauri/src/web_search.rs)) | `sanitize_web_query` strips emails, phone numbers, file paths, API keys, and private tokens before network egress |
 | `fetch_webpage` | Exa `web_fetch_exa` | URL gated by `public_url` (rejects loopback, RFC1918/private IPs, `file://`, and non-HTTPS schemes) |
-| `search_memory` | Hybrid FTS5 + `sqlite-vec` RRF over local passages and imports (`activity::search_for_agent`) | Respects current `activityEpoch` and active source permissions |
-| `read_file` | Reads excerpts from explicitly permitted folders ([activity_files.rs](../src-tauri/src/activity_files.rs)) | Path canonicalization restricted strictly to granted roots |
+| `search_memory` | Hybrid FTS5 + `sqlite-vec` RRF over local passages and imports (`activity::search_for_agent`) | Respects current `activityEpoch` and active source permissions; cloud calls also exclude private/sensitive sources |
+| `read_file` | Reads excerpts from explicitly permitted folders ([activity_files.rs](../src-tauri/src/activity_files.rs)) | Path canonicalization restricted strictly to granted roots; cloud calls skip sensitive passages |
 
 - **Cloud providers** receive structured native tool declarations (`tools` / `functionDeclarations`) and return structured tool-call objects.
 - **Local OSS models** emit line-oriented `[[tool:name|arg]]` directives parsed through `ToolStreamGate`. Because the gate buffers only while the output prefix still matches `[[tool:`, normal direct answers begin streaming on the very first non-matching token with zero TTFT overhead.
@@ -387,7 +387,7 @@ When a user asks where a UI control is ([overlay.rs](../src-tauri/src/overlay.rs
 
 ### Cooperative Cancellation and Jitter-Free Streaming
 
-- **Cancellation ([brain.rs](../src-tauri/src/brain.rs), [main.rs](../src-tauri/src/main.rs)):** A global `AtomicU64` (`TURN_GEN`) increments whenever a new ask starts, the user clicks Stop (`■`), presses `Esc` (`dismissActivity`), or invokes `cancelAsk`. Every inference thread holds a thread-local `TurnGuard` and checks `turn_cancelled()` on every SSE line across `bundled.rs`, `models.rs`, `brain.rs`, and `plan.rs`, closing the underlying HTTP stream immediately.
+- **Cancellation ([brain.rs](../src-tauri/src/brain.rs), [main.rs](../src-tauri/src/main.rs)):** A global `AtomicU64` (`TURN_GEN`) increments whenever a new ask starts, the user clicks Stop (`■`), presses `Esc` (`dismissActivity`), or invokes `cancelAsk`. Every inference thread holds a thread-local `TurnGuard` and checks `turn_cancelled()` on every SSE line across `bundled.rs`, `models.rs`, `brain.rs`, `brain/confidential.rs`, and `plan.rs`, closing the underlying HTTP stream immediately.
 - **Smooth UI streaming ([Activity.tsx](../src/Activity.tsx), [activity.m](../src-tauri/activity.m)):**
   - Incoming `activity-delta` events accumulate in a ref and flush at most once per display frame via `requestAnimationFrame`.
   - Auto-scroll stays pinned only while the user is within 36 px of the bottom (`stickyBottomRef`) and yields immediately if the user scrolls up.

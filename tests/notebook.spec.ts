@@ -3137,10 +3137,11 @@ test('notebook launch recovers from a failed load and opens every workspace sect
     );
     await page.getByRole('button', {name: 'Claude', exact: true}).click();
     await page.getByLabel('API key').fill('example-only');
-    await page.getByLabel('Model ID').fill('my-model');
+    await page.locator('details.advanced-model summary').click();
+    await page.getByLabel('Model override').fill('my-model');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(page.getByLabel('API key')).toHaveValue('example-only');
-    await expect(page.getByLabel('Model ID')).toHaveValue('my-model');
+    await expect(page.getByLabel('Model override')).toHaveValue('my-model');
     const toggle = page.getByLabel('Show suggestions');
     await toggle.uncheck();
     await expect

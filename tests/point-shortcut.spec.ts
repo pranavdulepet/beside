@@ -171,6 +171,7 @@ test('cold and reused panels reveal the current task, preserve early typing, and
     if (op === 'activitySettings') return {companionSetup: 'ready', enabled: true, scope: 'displays', sources: []};
     if (op === 'activityEpoch') return 'epoch';
     if (op === 'floatingChats') return [...history.values()];
+    if (op === 'floatingChatSnapshot') return {epoch: 'epoch', chats: [...history.values()]};
     if (op === 'saveFloatingChat') {
       if (!history.size) await firstSave;
       for (const chat of args.chats) history.set(chat.id, chat);

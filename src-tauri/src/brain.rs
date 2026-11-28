@@ -631,40 +631,58 @@ pub(crate) fn infer_step_for_window(
                 .collect();
             let payload = bridge.scrub_value(&current).to_string();
             let instructions = bridge.scrub_instructions(system);
-            let mut stream = crate::privacy_bridge::StreamRestorer::new(&bridge);
-            let res = infer_cloud(
-                s,
-                grant,
-                &verify_window,
-                provider_id,
-                &instructions,
-                &scrubbed_turns,
-                &[],
-                &payload,
-                &selected,
-                None,
-                &mut |part| {
-                    let text = stream.push(part);
-                    if !text.is_empty() {
-                        emitted_any = true;
-                        sink(&text)
+            let run_masked = |emitted_any: &mut bool, sink: &mut dyn FnMut(&str)| {
+                let mut stream = crate::privacy_bridge::StreamRestorer::new(&bridge);
+                let res = infer_cloud(
+                    s,
+                    grant,
+                    &verify_window,
+                    provider_id,
+                    &instructions,
+                    &scrubbed_turns,
+                    &[],
+                    &payload,
+                    &selected,
+                    None,
+                    &mut |part| {
+                        let text = stream.push(part);
+                        if !text.is_empty() {
+                            *emitted_any = true;
+                            sink(&text)
+                        }
+                    },
+                );
+                res.map(|outcome| match outcome {
+                    InferOutcome::Text(raw) => {
+                        let tail = stream.finish();
+                        if !tail.is_empty() {
+                            *emitted_any = true;
+                            sink(&tail);
+                        }
+                        InferOutcome::Text(bridge.restore(&raw))
                     }
-                },
-            );
-            res.map(|outcome| match outcome {
-                InferOutcome::Text(raw) => {
-                    let tail = stream.finish();
-                    if !tail.is_empty() {
-                        emitted_any = true;
-                        sink(&tail);
+                    InferOutcome::ToolCalls { text, calls } => InferOutcome::ToolCalls {
+                        text: bridge.restore(&text),
+                        calls,
+                    },
+                })
+            };
+            match run_masked(&mut emitted_any, sink) {
+                Ok(v) => Ok(v),
+                Err(err)
+                    if !emitted_any
+                        && !turn_cancelled()
+                        && is_transient_cloud_error(&err) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    if turn_cancelled() {
+                        Err("Cancelled.".into())
+                    } else {
+                        run_masked(&mut emitted_any, sink)
                     }
-                    InferOutcome::Text(bridge.restore(&raw))
                 }
-                InferOutcome::ToolCalls { text, calls } => InferOutcome::ToolCalls {
-                    text: bridge.restore(&text),
-                    calls,
-                },
-            })
+                Err(err) => Err(err),
+            }
         } else {
             let payload = current.to_string();
             let first = infer_cloud(
@@ -790,7 +808,8 @@ fn is_transient_cloud_error(err: &str) -> bool {
     {
         return false;
     }
-    lower.contains("502")
+    lower.contains("500")
+        || lower.contains("502")
         || lower.contains("503")
         || lower.contains("504")
         || lower.contains("529")
@@ -798,6 +817,9 @@ fn is_transient_cloud_error(err: &str) -> bool {
         || lower.contains("timeout")
         || lower.contains("couldn't reach")
         || lower.contains("connection")
+        || lower.contains("broken pipe")
+        || lower.contains("reset by peer")
+        || lower.contains("unexpected eof")
         || lower.contains("dns")
         || lower.contains("unavailable")
 }
@@ -1286,6 +1308,9 @@ fn consume_anthropic_sse_tools(reader: impl Read, sink: &mut dyn FnMut(&str)) ->
                     }
                 } else if let Some(delta) = event.pointer("/delta/text").and_then(Value::as_str) {
                     if !delta.is_empty() {
+                        if answer.len() + delta.len() > 512 * 1024 {
+                            return Err("The reply exceeded the notebook size limit.".into());
+                        }
                         answer.push_str(delta);
                         sink(delta);
                     }
@@ -1351,6 +1376,13 @@ fn consume_gemini_sse_tools(reader: impl Read, sink: &mut dyn FnMut(&str)) -> Re
         let Ok(event) = serde_json::from_str::<Value>(raw) else {
             continue;
         };
+        if event["error"].is_object() {
+            let msg = event
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("Gemini stopped before finishing.");
+            return Err(msg.into());
+        }
         if let Some(parts) = event
             .pointer("/candidates/0/content/parts")
             .and_then(Value::as_array)
@@ -1366,6 +1398,9 @@ fn consume_gemini_sse_tools(reader: impl Read, sink: &mut dyn FnMut(&str)) -> Re
                     }
                 } else if let Some(delta) = part["text"].as_str() {
                     if !delta.is_empty() {
+                        if answer.len() + delta.len() > 512 * 1024 {
+                            return Err("The reply exceeded the notebook size limit.".into());
+                        }
                         answer.push_str(delta);
                         sink(delta);
                     }
@@ -1496,7 +1531,7 @@ mod tests {
         assert!(prompt.contains("<|message_user|><|content_text|>How does Inkling work?<|end_message|><|message_model|><|content_text|>It uses a looped transformer.<|end_message|><|content_model_end_sampling|>"));
         assert!(prompt.ends_with("<|message_model|><|content_text|>"));
         let deep = crate::bundled::format_inkling_prompt("System rules.", &[], &current, ThinkingEffort::Deep);
-        assert!(deep.contains("Thinking effort level: 0.5"));
+        assert!(deep.contains("Thinking effort level: 0"));
     }
 
     #[test]
@@ -1593,10 +1628,51 @@ mod tests {
         assert_eq!(resolve_cloud_model(&s, "OpenAI", "auto", &[], ThinkingEffort::Fast), "gpt-4.1-mini");
         assert_eq!(resolve_cloud_model(&s, "OpenAI", "auto", &[], ThinkingEffort::Balanced), "gpt-4.1");
 
+        assert!(is_transient_cloud_error("Provider returned HTTP 500."));
         assert!(is_transient_cloud_error("Provider returned HTTP 503."));
         assert!(is_transient_cloud_error("Request timed out"));
+        assert!(is_transient_cloud_error("Io Error: Connection reset by peer"));
+        assert!(is_transient_cloud_error("broken pipe"));
         assert!(!is_transient_cloud_error("Cancelled."));
         assert!(!is_transient_cloud_error("Sign in to ChatGPT again."));
         assert!(!is_transient_cloud_error("Provider returned HTTP 401."));
+        assert!(!is_transient_cloud_error("Provider returned HTTP 403."));
+    }
+
+    #[test]
+    fn handles_sse_errors_size_caps_and_concurrent_turn_cancellation() {
+        // Gemini inline SSE error object surfaces cleanly instead of returning empty.
+        let gem_err = "data: {\"error\":{\"code\":429,\"message\":\"Quota exceeded\"}}\n\n";
+        let err = consume_gemini_sse_tools(gem_err.as_bytes(), &mut |_| {}).unwrap_err();
+        assert!(err.contains("Quota exceeded"));
+
+        // Anthropic & Gemini enforce upper byte limits against runaway streams.
+        let big = "a".repeat(600_000);
+        let anth_big = format!(
+            "data: {{\"type\":\"content_block_delta\",\"delta\":{{\"type\":\"text_delta\",\"text\":\"{big}\"}}}}\n\n"
+        );
+        assert!(consume_anthropic_sse_tools(anth_big.as_bytes(), &mut |_| {}).is_err());
+
+        let gem_big = format!(
+            "data: {{\"candidates\":[{{\"content\":{{\"parts\":[{{\"text\":\"{big}\"}}]}}}}]}}\n\n"
+        );
+        assert!(consume_gemini_sse_tools(gem_big.as_bytes(), &mut |_| {}).is_err());
+
+        // Stress test concurrent TurnGuard handoffs: starting a new turn cancels prior turns immediately.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t1 = std::thread::spawn(move || {
+            let _g = TurnGuard::start();
+            assert!(!turn_cancelled());
+            tx.send(()).unwrap();
+            let start = std::time::Instant::now();
+            while !turn_cancelled() && start.elapsed() < std::time::Duration::from_secs(2) {
+                std::thread::yield_now();
+            }
+            turn_cancelled()
+        });
+        rx.recv().unwrap();
+        let _g2 = TurnGuard::start();
+        assert!(!turn_cancelled());
+        assert!(t1.join().unwrap(), "prior turn must observe cancellation when newer turn starts");
     }
 }
