@@ -17,7 +17,7 @@ Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, 
 - **Read aloud:** Click **Speak** under a reply to hear it with a Mac voice.
 - **Quiet suggestions:** When screen memory and suggestions are on, a small dot appears in the menu bar during a pause in typing if Beside spots a matching note, error, reply draft, or upcoming meeting. Dismissing a suggestion hides repeats for seven days.
 
-For a sense of the wait, one saved-note answer took 5.2 seconds on a 48 GB M4 Pro in the 1.4.20 evaluation. Longer histories took tens of seconds. [Local timings, answer quality and examples of misses](performance.md)
+On a 48 GB M4 Pro, Inkling finished a cited answer from one saved note in 11.2 seconds in the 1.4.23 check. Longer conversation histories took 17.7 seconds at the median. [Local timings, answer quality and examples of misses](performance.md)
 
 ## Choosing what Beside remembers
 
