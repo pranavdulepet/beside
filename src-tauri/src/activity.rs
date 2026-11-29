@@ -4,6 +4,8 @@ pub(crate) mod baggage;
 mod packing;
 mod trip_weather;
 mod connections;
+mod excerpts;
+pub(crate) use excerpts::{excerpt, model_passage};
 mod lists;
 mod shortfall;
 mod shopping;
@@ -990,9 +992,19 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
 
 // Keep IDs for forgetting an uncited paraphrase without displaying an
 // unrelated candidate as the source of a fact.
-fn uncredited_inputs<'a>(receipts: &[Value], candidates: impl Iterator<Item=&'a Value>) -> Vec<String> {
-    if !receipts.is_empty() { return Vec::new(); }
-    let mut ids: Vec<_> = candidates.filter_map(|row| row["id"].as_str().map(str::to_owned)).collect();
+fn uncredited_inputs<'a>(
+    receipts: &[Value],
+    candidates: impl Iterator<Item = &'a Value>,
+) -> Vec<String> {
+    let credited: std::collections::HashSet<_> = receipts
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    let mut ids: Vec<_> = candidates
+        .filter_map(|row| row["id"].as_str())
+        .filter(|id| !credited.contains(id))
+        .map(str::to_owned)
+        .collect();
     ids.sort_unstable();
     ids.dedup();
     ids
@@ -1000,26 +1012,6 @@ fn uncredited_inputs<'a>(receipts: &[Value], candidates: impl Iterator<Item=&'a 
 
 fn needs_local_evidence(cfg:&Value, hits:&[Value], files:&[Value]) -> bool {
     !files.is_empty() || hits.first().is_some_and(|row| !crate::brain::shareable_passage(cfg,row))
-}
-pub(crate) fn excerpt(body: &str, question: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    if chars.len() <= 950 {
-        return body.to_owned();
-    }
-    let words = conversation::words(question);
-    let mut best = (0, 0);
-    for start in (0..chars.len()).step_by(450) {
-        let part = chars[start..(start + 950).min(chars.len())]
-            .iter()
-            .collect::<String>();
-        let score = conversation::words(&part).intersection(&words).count();
-        if score > best.0 {
-            best = (score, start);
-        }
-    }
-    chars[best.1..(best.1 + 950).min(chars.len())]
-        .iter()
-        .collect()
 }
 fn recall_time(a: &Value, question: &str) -> Option<i64> {
     let lower = question.to_lowercase();
@@ -2239,12 +2231,7 @@ pub fn ask_with_phases(
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let text = excerpt(e["body"].as_str().unwrap_or(""), question);
-            let visible_text = if i < 2 {
-                text
-            } else {
-                text.chars().take(360).collect()
-            };
+            let visible_text = model_passage(e["body"].as_str().unwrap_or(""), question, if i < 2 {950} else {360});
             json!({"number":i+1,"id":e["id"],"source":e["source"],"app":e["label"],"title":e["title"],"date":e["stamp"].as_i64().map(|_|local_date(e)),"visible_text":visible_text})
         })
         .collect();
@@ -2390,6 +2377,18 @@ pub fn ask_with_phases(
     crate::overlay::present(s,&snap,&mut highlights);
     if s.get("activityEpoch")? != epoch {
         return Err("Your sources changed. Ask again to use the current evidence.".into());
+    }
+    for (row, observation) in hits.iter_mut().zip(context["observations"].as_array().into_iter().flatten()) {
+        // Cite the passage the model received. The notebook keeps the complete original.
+        row["body"] = observation["visible_text"].clone();
+    }
+    if brain_meta["mode"] == "cloud" {
+        // A private candidate filtered out of the outbound observations cannot
+        // be evidence for this answer, including during a later forget action.
+        let cfg = config(s)?;
+        let shared: std::collections::HashSet<_> = context["observations"].as_array().into_iter().flatten()
+            .filter(|row| crate::brain::shareable_passage(&cfg, row)).filter_map(|row| row["id"].as_str()).collect();
+        hits.retain(|row| row["id"].as_str().is_some_and(|id| shared.contains(id)));
     }
     let mut sources_out = if fallback || pixel_question {
         hits.iter().map(|row| json!({"id":row["id"],"label":row["label"],

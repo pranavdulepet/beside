@@ -56,11 +56,12 @@ fn clean_turn(
     db: &Connection,
     turn: &mut Value,
     snapshot: Option<Snapshot<'_>>,
-) -> Res<HashSet<String>> {
+) -> Res<(HashSet<String>, bool)> {
     bind_legacy(db, turn)?;
     let mut lost = HashSet::new();
+    let mut import_changed = false;
     let Some(sources) = turn["sources"].as_array() else {
-        return Ok(lost);
+        return Ok((lost, false));
     };
     if !sources
         .iter()
@@ -68,7 +69,7 @@ fn clean_turn(
         .filter_map(import_kind)
         .any(|kind| snapshot.is_none_or(|(target, _)| target == kind))
     {
-        return Ok(lost);
+        return Ok((lost, false));
     }
     let mut keep = Vec::new();
     let mut protected = HashSet::new();
@@ -104,6 +105,7 @@ fn clean_turn(
             Some((_, next)) => next.get(id).map(|(_, body)| *body),
             None => old.as_deref(),
         };
+        import_changed |= current.is_none() || current != old.as_deref();
         let mut quotes = Vec::new();
         if let Some(q) = source["quote"].as_str() {
             quotes.push(q);
@@ -192,7 +194,7 @@ fn clean_turn(
             }
         }
     }
-    Ok(lost)
+    Ok((lost, import_changed))
 }
 
 fn literal_spans<'a>(text: &'a str, quote: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
@@ -251,6 +253,87 @@ fn redact_answer(turn: &mut Value, quotes: &HashSet<String>) {
     turn["answer"] = json!(answer);
 }
 
+// A generated paraphrase cannot be split reliably. Preserve only the parts of
+// its answer that can still be read in a surviving source, in their original order.
+fn keep_supported_answer(
+    db: &Connection,
+    turn: &mut Value,
+    snapshot: Option<Snapshot<'_>>,
+    removed: &HashMap<String, String>,
+) -> Res<()> {
+    let answer = turn["answer"].as_str().unwrap_or("").trim();
+    let mut spans = Vec::new();
+    let mut surviving = Vec::new();
+    for row in turn["sources"].as_array().into_iter().flatten() {
+        let Some(id) = source_id(row).filter(|id| !removed.contains_key(*id)) else {
+            continue;
+        };
+        let body: Option<String> = match snapshot {
+            Some((kind, next)) if import_kind(id) == Some(kind) => {
+                next.get(id).map(|(_, body)| (*body).to_owned())
+            }
+            _ => db
+                .query_row(
+                    "SELECT body FROM retrieval_passages WHERE id=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .msg()?,
+        };
+        let Some(body) = body else {
+            continue;
+        };
+        let mut matches = Vec::new();
+        if !answer.is_empty() && literal_spans(&body, answer).next().is_some() {
+            matches.push((0, answer.len()));
+        } else {
+            let quote = row["quote"]
+                .as_str()
+                .filter(|q| !q.trim().is_empty() && literal_spans(&body, q).next().is_some());
+            for line in quote.into_iter().chain(
+                body.lines()
+                    .map(str::trim)
+                    .filter(|l| l.split_whitespace().count() >= 3),
+            ) {
+                matches.extend(literal_spans(answer, line));
+            }
+        }
+        if let Some(&(a, b)) = matches.first() {
+            let mut source = if row.is_object() {
+                row.clone()
+            } else {
+                json!({"id":id})
+            };
+            source["quote"] = json!(&answer[a..b]);
+            surviving.push(source);
+            spans.extend(matches);
+        }
+    }
+    spans.sort_unstable();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in spans {
+        if let Some(last) = ranges.last_mut().filter(|last| last.1 >= start) {
+            last.1 = last.1.max(end);
+        } else {
+            ranges.push((start, end));
+        }
+    }
+    let kept = ranges
+        .iter()
+        .map(|&(a, b)| &answer[a..b])
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut result = json!({"question":turn["question"],"answer": if kept.is_empty() { "Source passage removed." } else {&kept},"sources":surviving});
+    for field in ["id", "epoch", "at", "createdAt"] {
+        if let Some(value) = turn.get(field) {
+            result[field] = value.clone();
+        }
+    }
+    *turn = result;
+    Ok(())
+}
+
 pub(super) fn reconcile(
     db: &Connection,
     chat: &mut Value,
@@ -277,39 +360,21 @@ fn reconcile_sources(
                 rows.extend(ids.iter().filter_map(Value::as_str).map(|id| json!({"id":id,"inputOnly":true})));
             }
         }
-        let mut lost = clean_turn(db, turn, snapshot)?;
+        let generated = turn["brain"].is_object() || inputs.as_ref().and_then(Value::as_array).is_some_and(|ids| !ids.is_empty());
+        let (mut lost, import_changed) = clean_turn(db, turn, snapshot)?;
         let missing: Vec<_> = turn["sources"].as_array().into_iter().flatten()
             .filter_map(source_id).filter(|id| removed.contains_key(*id)).map(str::to_owned).collect();
-        if !missing.is_empty() {
+        let rebuilt = !missing.is_empty() || (generated && import_changed);
+        if rebuilt {
             // A model can paraphrase evidence. Retire its dependent answer and
             // pointers as well as the quote, while keeping the person's own question.
             for id in &missing {
                 lost.extend(removed[id].lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned));
             }
-            let original = turn["answer"].as_str().unwrap_or("").trim();
-            let mut surviving = Vec::new();
-            let mut supported = Vec::new();
-            for row in turn["sources"].as_array().into_iter().flatten() {
-                let Some(id) = source_id(row).filter(|id| !removed.contains_key(*id)) else {continue;};
-                let body:Option<String> = db.query_row("SELECT body FROM retrieval_passages WHERE id=?",[id],|r|r.get(0)).optional().msg()?;
-                let Some(body) = body else {continue;};
-                let exact = if !original.is_empty() && body.contains(original) { Some(original) }
-                    else { body.lines().map(str::trim).find(|line|line.split_whitespace().count()>=3 && original.contains(line)) };
-                if let Some(line) = exact {
-                    if !supported.contains(&line.to_owned()) { supported.push(line.to_owned()); }
-                    let mut source=row.clone();
-                    source["quote"]=json!(line);
-                    surviving.push(source);
-                }
-            }
             for field in ["answer", "quote", "supportingLine", "pointLine"] {
                 if let Some(text) = turn[field].as_str().filter(|t| !t.is_empty()) { lost.insert(text.to_owned()); }
             }
-            let mut kept=json!({"question":turn["question"],"answer": if supported.is_empty() { "Source passage removed.".to_string() } else {supported.join("\n")},"sources":surviving});
-            for field in ["id","epoch","at","createdAt"] {
-                if let Some(value)=turn.get(field) {kept[field]=value.clone();}
-            }
-            *turn=kept;
+            keep_supported_answer(db, turn, snapshot, removed)?;
         }
         // Follow-ups can repeat a quotation without citing the source again.
         // Leave independently sourced quotes and the user's own words intact.
@@ -361,7 +426,7 @@ fn reconcile_sources(
                 })
                 .cloned(),
         );
-        if !lost.is_empty() {
+        if !rebuilt && !lost.is_empty() {
             redact_answer(turn, &lost);
         }
         earlier.extend(next);

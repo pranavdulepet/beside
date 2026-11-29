@@ -85,9 +85,16 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
     await page.getByRole('button', {name:'Import Mail export'}).click();
     await expect(page.getByRole('button', {name:'Remove imported messages'})).toBeEnabled();
     const epoch = await book.rpc('activityEpoch');
+    const inputs: string[] = await book.rpc('fixtureRetrieval', {query:'Peas mint orchard entrance'});
+    const noteId = inputs.find(id => id.startsWith('apple-note:'));
+    const mailId = inputs.find(id => id.startsWith('apple-mail:'));
+    expect(noteId && mailId).toBeTruthy();
+    const paraphrase = 'The picnic starts with a green vegetable dish.';
     const id = 'b9159123-e1ed-4ea3-9e80-64d2562eb294';
     const chat = {id,title:'Picnic planning',updatedAt:123,epoch,turns:[
       {id:'own',question:'Picnic planning',answer:keep,sources:[],epoch},
+      {id:'mixed',question:'What should guests know?',answer:paraphrase+' '+arrival,
+        sources:[{id:mailId,title:'Arrival',quote:arrival}],sourceInputs:[noteId],brain:{mode:'local'},epoch},
       {id:'mail',question:'Which entrance?',answer:arrival,quote:arrival,quoteTitle:'Arrival',sources:[],workKind:'passage',epoch},
     ]};
     await page.evaluate(old => localStorage.setItem('beside.floating.chats',JSON.stringify([old])), chat);
@@ -99,18 +106,21 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
     const field = page.getByRole('textbox', {name:'Follow up'});
     await field.fill('Give me the exact line from that email');
     await field.press('Enter');
-    await expect(page.locator('.activity-turn .reply').nth(2)).toHaveText(arrival);
+    await expect(page.locator('.activity-turn .reply').nth(3)).toHaveText(arrival);
     await field.fill('What was on the menu in my note “Picnic”?');
     await field.press('Enter');
-    await expect(page.locator('.activity-turn .reply').nth(3)).toHaveText(menu);
-    await expect.poll(async () => (await book.rpc('floatingChats'))[0].turns.length).toBe(4);
+    await expect(page.locator('.activity-turn .reply').nth(4)).toHaveText(menu);
+    await expect.poll(async () => (await book.rpc('floatingChats'))[0].turns.length).toBe(5);
+    await expect(page.locator('.activity-turn .reply').nth(1)).toContainText(paraphrase);
     await earlier();
     await page.getByRole('button',{name:'Remove imported notes'}).click();
     await expect(page.getByRole('button',{name:'Remove imported notes'})).toHaveCount(0);
     await nav.getByRole('button',{name:'Ask Beside'}).click();
-    await expect(page.locator('.activity-turn')).toHaveCount(4);
+    await expect(page.locator('.activity-turn')).toHaveCount(5);
     await expect(page.locator('.activity-turn .reply').last()).toHaveText('Quoted passage removed.');
     await expect(page.locator('main')).not.toContainText(menu);
+    await expect(page.locator('main')).not.toContainText(paraphrase);
+    await expect(page.locator('.activity-turn .reply').nth(1)).toHaveText(arrival);
     await expect(page.locator('.activity-turn .reply').nth(2)).toHaveText(arrival);
     await earlier();
     await page.getByRole('button',{name:'Remove imported messages'}).click();
@@ -122,10 +132,11 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
     await page.reload();
     await page.getByRole('button',{name:'Chats', exact:true}).click();
     await page.getByRole('button',{name:/Picnic planning/}).click();
-    await expect(page.locator('.activity-turn')).toHaveCount(4);
+    await expect(page.locator('.activity-turn')).toHaveCount(5);
     await expect(page.locator('.activity-turn .reply').first()).toHaveText(keep);
     await expect(page.locator('main')).not.toContainText(arrival);
     await expect(page.locator('main')).not.toContainText(menu);
+    await expect(page.locator('main')).not.toContainText(paraphrase);
     expect(await book.rpc('floatingChats')).toMatchObject([{id,title:'Picnic planning'}]);
   } finally { await closeNotebook(book); }
 });

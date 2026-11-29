@@ -317,6 +317,51 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_a_model_input_keeps_independent_evidence_in_a_mixed_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::with_key(tmp.path().into(), &[42; 32]).unwrap();
+        super::super::init(&store).unwrap();
+        let original = "Bring the green badge for entry.";
+        let surviving = "Charge the radio before leaving.";
+        for (kind, key, title, text) in [
+            ("note", "a", "Entry", original),
+            ("mail", "b", "Radio", surviving),
+        ] {
+            replace(
+                &store,
+                kind,
+                &[[key.into(), title.into(), text.into()]],
+                &store.get("activityEpoch").unwrap(),
+            )
+            .unwrap();
+        }
+        let note = json!({"id": format!("apple-note:{}", hash("a"))});
+        let mail =
+            json!({"id": format!("apple-mail:{}", hash("b")), "quote": surviving, "title":"Radio"});
+        let paraphrase = "Admission requires an emerald credential.";
+        let receipts = [mail.clone()];
+        let inputs = super::super::uncredited_inputs(&receipts, [&note, &mail].into_iter());
+        let chat = json!({"id":uuid::Uuid::new_v4().to_string(),"turns":[
+            {"id":"mixed","question":"What should I prepare?","answer":format!("{paraphrase} {surviving}"),"sources":receipts,"sourceInputs":inputs,"brain":{"mode":"local"}},
+            {"id":"only","question":"What do I need at the door?","answer":paraphrase,"sources":[note],"brain":{"mode":"local"}},
+            {"id":"own","question":"Congratulate Jo.","answer":"Well done, Jo!"}
+        ]});
+        store.put("floatingChat", &chat).unwrap();
+        remove(&store, "note").unwrap();
+        let cleaned = store
+            .doc("floatingChat", chat["id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(cleaned["turns"][0]["answer"], surviving);
+        assert_eq!(cleaned["turns"][0]["sources"][0]["id"], mail["id"]);
+        assert!(!cleaned.to_string().contains("emerald"));
+        assert_eq!(
+            cleaned["turns"][1]["question"],
+            chat["turns"][1]["question"]
+        );
+        assert_eq!(cleaned["turns"][2], chat["turns"][2]);
+    }
+
+    #[test]
     fn refresh_and_upgrade_keep_independently_supported_identical_quotes() {
         let temp = tempfile::tempdir().unwrap();
         let s = Store::with_key(temp.path().into(), &[38; 32]).unwrap();

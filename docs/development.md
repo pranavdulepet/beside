@@ -89,8 +89,9 @@ The runner verifies the archive digest, imports 5,183 public documents into a te
 | SQLite BM25 | 0.6602 | 0.7443 |
 | Beside text index | 0.6771 | 0.7553 |
 | Beside with EmbeddingGemma 300M | 0.6789 | 0.7569 |
+| BGE small English v1.5, run locally on the same documents | 0.6853 | 0.7590 |
 
-The dense run used the bundled runtime and pinned Q8 weights. It put a supporting document in the first five results on 232 of 300 questions. Its gain over Beside’s text index was small on this corpus.
+Beside’s dense run used the bundled runtime and pinned Q8 weights. It put a supporting document in the first five results on 232 of 300 questions. BGE small did so on 234. The BGE test used titles and bodies, the publisher’s query instruction, normalized CLS vectors and exact cosine ranking.
 
 For an external reference, BAAI reports 0.7197 nDCG@5 and 0.8154 recall@5 for its dedicated BGE base English v1.5 retriever on the SciFact test split. Beside scored below it on both measures. The BGE figures come from the publisher’s evaluation setup. [BAAI’s SciFact results](https://huggingface.co/BAAI/bge-base-en-v1.5/blob/main/README.md)
 

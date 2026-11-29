@@ -328,23 +328,18 @@ fn execute_one(
                         "source":h["source"], "id":h["id"],
                         "app": h["label"],
                         "title": h["title"],
-                        "text": activity::excerpt(h["body"].as_str().unwrap_or(""), query)
-                            .chars()
-                            .take(if i < 2 { 650 } else { 320 })
-                            .collect::<String>()
+                        "text": activity::model_passage(h["body"].as_str().unwrap_or(""), query, if i < 2 {650} else {320})
                     })
                 })
                 .collect();
-            let sources: Vec<Value> = hits
-                .iter()
-                .take(4)
-                .map(|h| {
+            let sources: Vec<Value> = hits.iter().zip(&passages)
+                .map(|(h, passage)| {
                     json!({
                         "id": h["id"],
                         "label": h["label"],
                         "title": h["title"],
                         "stamp": h["stamp"],
-                        "body": activity::excerpt(h["body"].as_str().unwrap_or(""), query)
+                        "body": passage["text"]
                     })
                 })
                 .collect();
