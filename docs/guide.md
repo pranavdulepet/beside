@@ -13,7 +13,7 @@ Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, 
 
 Beside checks GitHub for new releases when it opens and every 12 hours while it runs. If a newer Mac release is ready, open the Beside menu-bar icon and choose **Beside [version] available…** to open the official ZIP download. Quit Beside, unzip the download, replace the app in the same Applications folder, and reopen it. Your existing notebook opens from its original folder. [Latest download](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip)
 
-If your copy has no update notice, you can use the same download link. macOS may ask you to approve the community build under **System Settings → Privacy & Security**. If you signed your own copy, use the local installer with the same identity to keep your permissions. [Local installation](development.md#package-and-distribute)
+macOS may ask you to approve the community build under **System Settings → Privacy & Security**. If you signed your own copy, use the local installer with the same identity to keep your permissions. [Local installation](development.md#package-and-distribute)
 
 ## Asking from any app
 
@@ -36,7 +36,7 @@ Open **What Beside knows → Sources** to turn each source on or off:
 
 ## Where your data lives
 
-New notebooks live in `~/Beside`. Upgrades reopen your existing notebook in its original folder. Settings lets you open it in Finder, export a copy, or move it to the Trash. If both notebooks exist, you can switch between them there.
+Your notebook lives in `~/Beside`. Settings lets you open it in Finder, export a copy, or move it to the Trash.
 
 - **Encrypted database (`.beside/moments.db`):** Stores floating chats, saved screen passages, imports, and search indexes. Its key lives in your macOS Keychain.
 - **Plain Markdown (`desk/` and `scroll/`):** Stores notebook chats, preferences, relationships, dated memories, and reusable skills so you can read or edit them in any text editor.
@@ -69,7 +69,3 @@ In **Connections**, you can connect tools like **ChatGPT Work mode (Codex)**, **
 - **Shortcut does nothing:** Open Beside from the menu bar; **Sources** will flag if another app already uses **⌥⇧Space**.
 - **Beside can’t see a window:** Check **Sources** and verify Screen Recording / Accessibility are enabled in **System Settings → Privacy & Security**, then reopen Beside.
 - **A note isn’t showing up:** Refresh Apple Notes in **Sources**, or add the folder containing your file.
-
-### Opening an earlier notebook
-
-Beside reopens an existing encrypted notebook with its original Keychain key. If both notebook folders exist, open Notebook → Settings and choose **Open earlier notebook** or **Open current notebook**. Switching restarts Beside. Each history keeps its own permissions, agent connections and model settings. If the key is missing, restore it from the original Mac’s Keychain.
