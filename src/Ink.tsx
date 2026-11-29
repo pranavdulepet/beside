@@ -85,7 +85,7 @@ export function Stroke({
 
 export function MarkPad({save}: {save: (p: Point[]) => void}) {
   const [points, set] = useState<Point[]>([]);
-  const drawing = useRef(false);
+  const pointerId = useRef<number | null>(null);
   function append(e: React.PointerEvent<HTMLDivElement>, first = false) {
     const b = e.currentTarget.getBoundingClientRect();
     const p: Point = [
@@ -101,13 +101,18 @@ export function MarkPad({save}: {save: (p: Point[]) => void}) {
         role="img"
         aria-label="Draw your personal brushstroke with a mouse or trackpad"
         onPointerDown={e => {
+          if (!e.isPrimary || e.button !== 0) return;
+          pointerId.current = e.pointerId;
           e.currentTarget.setPointerCapture(e.pointerId);
-          drawing.current = true;
           append(e, true);
         }}
-        onPointerMove={e => drawing.current && append(e)}
-        onPointerUp={() => (drawing.current = false)}
-        onPointerCancel={() => (drawing.current = false)}
+        onPointerMove={e => pointerId.current === e.pointerId && append(e)}
+        onPointerUp={e => {
+          if (pointerId.current === e.pointerId) pointerId.current = null;
+        }}
+        onPointerCancel={e => {
+          if (pointerId.current === e.pointerId) pointerId.current = null;
+        }}
       >
         {points.length ? (
           <Stroke points={points} />

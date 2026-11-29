@@ -2302,7 +2302,7 @@ export function ActivitySheet({
     if (close) return;
     if (tab !== 'ask' && tab !== 'suggestion') {
       panelHeight.current = 512;
-      void call('activitySize', {compact: false, height: 512, instant: false}).catch(e =>
+      void call('activitySize', {compact: false, height: 512, instant: true}).catch(e =>
         fail(String(e)),
       );
       return;

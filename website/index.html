@@ -26,7 +26,9 @@
         --ink: #334443;
         --muted: #5c6d6c;
         --accent: #34656d;
+        --accent-hover: #2c575e;
         --accent-ink: #faf8f1;
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
         --hover: rgba(51, 68, 67, 0.07);
         --surface: rgba(255, 253, 248, 0.86);
         --frame: rgba(255, 253, 248, 0.72);
@@ -45,6 +47,7 @@
           --ink: #faf8f1;
           --muted: #b0c0bd;
           --accent: #a2cccd;
+          --accent-hover: #b2d7d8;
           --accent-ink: #162222;
           --hover: rgba(250, 248, 241, 0.075);
           --surface: rgba(250, 248, 241, 0.045);
@@ -146,21 +149,26 @@
         text-decoration: none;
         font: 480 13.8px/1 "Söhne", Geist, sans-serif;
         white-space: nowrap;
-        transition: color 140ms ease, background 140ms ease;
+        transition: transform 120ms var(--ease-out), color 140ms var(--ease-out), background-color 140ms var(--ease-out);
       }
       .dock-item svg {
         width: 14px;
         height: 14px;
         flex: none;
         opacity: 0.78;
-        transition: opacity 140ms ease;
+        transition: opacity 140ms var(--ease-out);
       }
-      .dock-item:hover {
-        color: var(--ink);
-        background: var(--hover);
+      @media (hover: hover) and (pointer: fine) {
+        .dock-item:hover {
+          color: var(--ink);
+          background: var(--hover);
+        }
+        .dock-item:hover svg {
+          opacity: 1;
+        }
       }
-      .dock-item:hover svg {
-        opacity: 1;
+      .dock-item:active {
+        transform: scale(0.97);
       }
       .dock-sep {
         width: 1px;
@@ -213,20 +221,21 @@
         font: 540 15.2px/1 "Söhne", Geist, sans-serif;
         letter-spacing: -0.01em;
         box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 10px 28px color-mix(in srgb, var(--accent) 22%, transparent);
-        transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+        transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out);
       }
       .cta svg {
         width: 16px;
         height: 16px;
         flex: none;
       }
-      .cta:hover {
-        filter: brightness(1.06);
-        transform: translateY(-1px);
-        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.4) inset, 0 14px 32px color-mix(in srgb, var(--accent) 28%, transparent);
+      @media (hover: hover) and (pointer: fine) {
+        .cta:hover {
+          background: var(--accent-hover);
+          transform: translateY(-1px);
+        }
       }
       .cta:active {
-        transform: translateY(0);
+        transform: scale(0.97);
       }
       #demo { width: min(860px, calc(100vw - 40px)); margin: 56px 0 0; pointer-events: auto; touch-action: pan-y; }
       .picker {
@@ -243,13 +252,16 @@
         min-height: 44px; white-space: nowrap; padding: 8px 18px;
         border: 0; border-radius: 999px; cursor: pointer; background: transparent;
         color: var(--muted); font: 500 14.5px/1.2 "Söhne", Geist, sans-serif;
-        transition: color 140ms ease, background 140ms ease;
+        transition: transform 120ms var(--ease-out), color 140ms var(--ease-out), background-color 140ms var(--ease-out);
       }
       @media (max-width: 420px) {
         .picker { padding: 3px; gap: 1px; }
         [role="tab"] { padding: 8px 10px; font-size: 13.5px; }
       }
-      [role="tab"]:hover { color: var(--ink); background: var(--hover); }
+      @media (hover: hover) and (pointer: fine) {
+        [role="tab"]:hover { color: var(--ink); background: var(--hover); }
+      }
+      [role="tab"]:active { transform: scale(0.97); }
       [role="tab"][aria-selected="true"] {
         background: var(--tab-active);
         color: var(--tab-active-ink);
@@ -270,6 +282,11 @@
       video, .cover img, .direct-recording { display: block; width: 100%; height: auto; aspect-ratio: auto var(--film-ratio, 16 / 10); object-fit: contain; border-radius: 11px; }
       video { background: #263433; }
       .cover img { height: auto; }
+      .cover img.switching { animation: demo-reveal 160ms var(--ease-out); }
+      @keyframes demo-reveal {
+        from { opacity: 0.45; filter: blur(1.5px); }
+        to { opacity: 1; filter: blur(0); }
+      }
       .cover {
         position: absolute; inset: 8px; width: calc(100% - 16px); padding: 0; border: 0;
         background: transparent; border-radius: 11px; cursor: pointer; touch-action: manipulation;
@@ -278,18 +295,26 @@
         position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; padding: 15px;
         border-radius: 50%; background: rgba(22, 34, 34, 0.86); color: #faf8f1;
         border: 1px solid rgba(250, 248, 241, 0.18);
-        transition: transform 140ms ease, background 140ms ease;
+        transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
       }
-      .cover:hover svg { transform: scale(1.04); background: rgba(22, 34, 34, 0.94); }
+      @media (hover: hover) and (pointer: fine) {
+        .cover:hover svg { transform: scale(1.04); background: rgba(22, 34, 34, 0.94); }
+      }
+      .cover:active svg { transform: scale(0.96); }
       .cover img, .cover svg { pointer-events: none; }
       .cover[aria-busy="true"] svg { color: transparent; }
       .cover[aria-busy="true"]::after {
         content: ''; position: absolute; inset: 0; margin: auto; width: 20px; height: 20px;
         border: 2px solid #8b9d99; border-top-color: #faf8f1; border-radius: 50%;
-        animation: spin 0.8s linear infinite;
+        animation: spin 0.6s linear infinite;
       }
       @keyframes spin { to { transform: rotate(1turn); } }
-      @media (prefers-reduced-motion: reduce) { .cover[aria-busy="true"]::after { animation: none; } }
+      @media (prefers-reduced-motion: reduce) {
+        .cover[aria-busy="true"]::after { animation: none; }
+        .cover img.switching { animation: demo-fade 120ms var(--ease-out); }
+        .cta:hover, .cta:active, .dock-item:active, [role="tab"]:active, .cover:hover svg, .cover:active svg, #clear-ink:active { transform: none; }
+      }
+      @keyframes demo-fade { from { opacity: 0.6; } to { opacity: 1; } }
       .player-message { margin: 10px auto 0; font-size: 14px; }
       .player-message a { display: inline; padding: 0; font: inherit; color: inherit; }
       .film { border-radius: 11px; overflow: hidden; background: #1c2929; color: #faf8f1; }
@@ -390,10 +415,12 @@
         color: var(--ink);
         text-decoration: none;
         border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
-        transition: border-color 140ms ease;
+        transition: border-color 140ms var(--ease-out);
       }
-      .colophon a:hover {
-        border-bottom-color: currentColor;
+      @media (hover: hover) and (pointer: fine) {
+        .colophon a:hover {
+          border-bottom-color: currentColor;
+        }
       }
       @media (max-width: 640px) {
         .topbar {
@@ -434,16 +461,21 @@
         cursor: pointer;
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
-        transition: color 140ms ease, background 140ms ease;
+        transition: transform 120ms var(--ease-out), color 140ms var(--ease-out), background-color 140ms var(--ease-out);
       }
       #clear-ink svg {
         width: 13px;
         height: 13px;
         flex: none;
       }
-      #clear-ink:hover {
-        background: var(--hover);
-        color: var(--ink);
+      @media (hover: hover) and (pointer: fine) {
+        #clear-ink:hover {
+          background: var(--hover);
+          color: var(--ink);
+        }
+      }
+      #clear-ink:active {
+        transform: scale(0.97);
       }
       @media (max-width: 640px) {
         #clear-ink { bottom: 14px; right: 14px; }
@@ -578,6 +610,7 @@
       const direct = panel.querySelector('.direct-recording');
       let closePlayer;
       function preparePlayer(tab, file) {
+        const hadPlayer = !!closePlayer;
         closePlayer?.();
         const descriptions = {
           writing: 'In TextEdit, select the claim about Pataliputra’s walls. Ask Beside to check it against the research notes. Open the two cited passages, then edit the sentence in the essay.',
@@ -601,7 +634,13 @@
         video.poster = media('png');
         video.setAttribute('aria-label', label);
         direct.alt = label;
-        cover.querySelector('img').src = video.poster;
+        const coverImg = cover.querySelector('img');
+        coverImg.src = video.poster;
+        if (hadPlayer) {
+          coverImg.classList.remove('switching');
+          void coverImg.offsetWidth;
+          coverImg.classList.add('switching');
+        }
         cover.setAttribute('aria-label', 'Play ' + label);
         cover.removeAttribute('aria-busy');
         cover.hidden = false;

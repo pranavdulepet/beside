@@ -650,8 +650,8 @@ static void render_step_main(
 
             CAKeyframeAnimation *fly = [CAKeyframeAnimation animationWithKeyPath:@"position"];
             fly.path = arc;
-            fly.duration = 0.46;
-            fly.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            fly.duration = 0.26;
+            fly.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.23f :1.0f :0.32f :1.0f];
             [dart addAnimation:fly forKey:@"flyArc"];
             CGPathRelease(arc);
         }

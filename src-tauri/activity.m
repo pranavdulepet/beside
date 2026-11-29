@@ -2,6 +2,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <Vision/Vision.h>
@@ -1223,8 +1224,18 @@ void beside_size_panel(void *pointer, int layout, bool initial, bool animate) {
     CGFloat bottom = initial ? NSMinY(area)+18 : NSMinY(old);
     NSRect target = NSMakeRect(MAX(NSMinX(area), MIN(right-width, NSMaxX(area)-width)),
                                MAX(NSMinY(area), MIN(bottom, NSMaxY(area)-height)), width, height);
-    if (!NSEqualRects(target, old))
-        [w setFrame:target display:YES animate:animate && !initial && w.visible && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion];
+    if (!NSEqualRects(target, old)) {
+        BOOL shouldAnimate = animate && !initial && w.visible && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        if (shouldAnimate) {
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+                ctx.duration = 0.14;
+                ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.23f :1.0f :0.32f :1.0f];
+                [[w animator] setFrame:target display:YES];
+            } completionHandler:nil];
+        } else {
+            [w setFrame:target display:YES animate:NO];
+        }
+    }
 }
 
 // macOS supplies just the selection when someone invokes Services > Ask Beside.
