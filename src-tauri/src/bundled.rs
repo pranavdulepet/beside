@@ -75,7 +75,7 @@ pub fn use_file(s: &Store, path: &Path) -> Res<Value> {
     if &magic != b"GGUF" {
         return Err("Choose a GGUF model file.".into());
     }
-    let config = json!({"runtime":"Beside","name":path.file_stem().and_then(|n|n.to_str()).unwrap_or("Local model"),"path":path,"private":s.root.join(".beside")});
+    let config = json!({"runtime":"Beside","name":path.file_stem().and_then(|n|n.to_str()).unwrap_or("Local model"),"path":path,"private":s.private()});
     if is_inkling(&config) {
         let ready = inkling_text(
             &config,
@@ -92,7 +92,9 @@ pub fn use_file(s: &Store, path: &Path) -> Res<Value> {
     } else {
         crate::models::infer(&config, "Reply with one word.", "Ready?", 32)?;
     }
-    s.set("model", &config)?;
+    if crate::plan::selected(&s.get("model")?) && crate::brain::status(s)?["mode"]=="cloud" {
+        s.set("previousLocalModel",&config)?;
+    } else { s.set("model", &config)?; }
     Ok(config)
 }
 pub fn infer(
@@ -401,7 +403,7 @@ pub(crate) fn passage_embedding(
     warm_only: bool,
 ) -> Res<Vec<f32>> {
     let cfg =
-        json!({"path":path,"private":s.root.join(".beside"),"embedding":true,"warmOnly":warm_only});
+        json!({"path":path,"private":s.private(),"embedding":true,"warmOnly":warm_only});
     with_server(&cfg, |http, port, token| {
         let response: Value = http
             .post(&format!("http://127.0.0.1:{port}/v1/embeddings"))

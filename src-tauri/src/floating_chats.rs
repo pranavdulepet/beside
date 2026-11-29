@@ -59,7 +59,11 @@ pub fn snapshot(s: &Store, args: &Value) -> Res<Value> {
             .all(|t| t["epoch"] == old || t["epoch"] == epoch)
         {
             let mut chat = json!({"turns":turns});
-            import_quotes::reconcile(&tx, &mut chat, None)?;
+            let hour=Store::get_from(&tx,"hourForget")?;
+            if hour["epoch"]==epoch {
+                if let Some(cutoff)=hour["cutoff"].as_i64() {keep_before(&mut chat,cutoff);}
+            }
+            import_quotes::reconcile_transient(&tx, &mut chat)?;
             result["transient"] = chat["turns"].take();
         }
     }
@@ -126,6 +130,35 @@ pub fn save(s: &Store, args: &Value, migrating: bool) -> Res<Value> {
     }
     tx.commit().msg()?;
     Ok(Value::Null)
+}
+
+fn keep_before(chat:&mut Value, cutoff:i64) {
+    if let Some(turns)=chat["turns"].as_array_mut() {
+        turns.retain(|t| t["at"].as_str().and_then(crate::scroll::instant).is_none_or(|at|at.timestamp()<cutoff));
+    }
+}
+
+// Turn times are ISO-8601 in current saves. Older undated turns cannot
+// safely be assigned the last-edit time of their entire conversation.
+pub(crate) fn forget_since(tx: &rusqlite::Transaction<'_>, cutoff:i64) -> Res<bool> {
+    let mut stmt=tx.prepare("SELECT id,v FROM docs WHERE kind='floatingChat'").msg()?;
+    let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).msg()?
+        .collect::<rusqlite::Result<Vec<_>>>().msg()?;
+    let mut changed=false;
+    for (id,raw) in rows {
+        let mut chat:Value=serde_json::from_str(&raw).msg()?;
+        let Some(turns)=chat["turns"].as_array_mut() else {continue};
+        let count=turns.len();
+        turns.retain(|t| t["at"].as_str().and_then(crate::scroll::instant).is_none_or(|at|at.timestamp()<cutoff));
+        if turns.len()==count {continue;}
+        changed=true;
+        if turns.is_empty() {tx.execute("DELETE FROM docs WHERE kind='floatingChat' AND id=?",[&id]).msg()?;}
+        else {
+            tx.execute("DELETE FROM floating_context WHERE chat=?",[&id]).msg()?;
+            tx.execute("UPDATE docs SET v=? WHERE kind='floatingChat' AND id=?",params![chat.to_string(),id]).msg()?;
+        }
+    }
+    Ok(changed)
 }
 
 pub fn delete(s: &Store, args: &Value) -> Res<Value> {
@@ -213,7 +246,7 @@ pub fn correct(s: &Store, args: &Value) -> Res<Value> {
 mod tests {
     use super::*;
     #[test]
-    fn forgetting_a_passage_only_removes_chats_that_cite_it() {
+    fn forgetting_a_passage_preserves_unrelated_turns_and_chats() {
         let temp = tempfile::tempdir().unwrap();
         let s = Store::with_key(temp.path().to_path_buf(), &[7; 32]).unwrap();
         crate::activity::init(&s).unwrap();
@@ -221,12 +254,15 @@ mod tests {
         s.db.lock().unwrap().execute(
             "INSERT INTO activity VALUES(?, 'display','Gallery','Open at noon',unixepoch(),'abc')", [&event]
         ).unwrap();
-        let cited = json!({"id":"af8681d6-69c4-4d78-927c-177fcca1a2c9","turns":[{"question":"When?","answer":"Noon","sources":[{"id":event}]}]});
+        let cited = json!({"id":"af8681d6-69c4-4d78-927c-177fcca1a2c9","turns":[{"question":"When?","answer":"Noon","sources":[{"id":event}]},{"question":"Revise the toast","answer":"To old friends."}]});
         let separate = json!({"id":"34d9ac7a-90e3-44ec-bdbb-f0e24a757570","turns":[{"question":"Which tea?","answer":"Mint."}]});
         save(&s, &json!({"chats":[cited, separate]}), false).unwrap();
         s.db.lock().unwrap().execute("INSERT INTO floating_context(chat,covered,through_turn,refs) VALUES(?,1,'one','[]')",[cited["id"].as_str().unwrap()]).unwrap();
         crate::activity::forget(&s, &json!({"scope":"event","id":event})).unwrap();
-        assert_eq!(list(&s).unwrap(), json!([separate]));
+        let after = s.doc(KIND,cited["id"].as_str().unwrap()).unwrap();
+        assert_eq!(after["turns"][1]["answer"], "To old friends.");
+        assert!(!after.to_string().contains("Noon"));
+        assert_eq!(s.doc(KIND,separate["id"].as_str().unwrap()).unwrap()["turns"],separate["turns"]);
         assert_eq!(
             s.db.lock()
                 .unwrap()
@@ -235,6 +271,53 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn natural_expiry_keeps_a_surviving_quote_and_hour_forget_cannot_resurrect_the_open_view() {
+        let d=tempfile::tempdir().unwrap();
+        let s=Store::with_key(d.path().into(),&[17;32]).unwrap();
+        crate::activity::init(&s).unwrap();
+        let old=crate::store::id(); let current=crate::store::id();
+        let db=s.db.lock().unwrap();
+        db.execute("INSERT INTO activity VALUES(?,'display','Old','Closed track.',unixepoch()-31*86400,'a')",[&old]).unwrap();
+        db.execute("INSERT INTO activity VALUES(?,'display','Open','Use the east gate.',unixepoch()-7200,'b')",[&current]).unwrap();
+        drop(db);
+        let original=json!({"id":uuid::Uuid::new_v4().to_string(),"turns":[
+            {"question":"Which gate?","answer":"Use the east gate.","sources":[{"id":old},{"id":current}],"at":"2020-01-01T00:00:00Z"},
+            {"question":"Make this a toast","answer":"To tomorrow!","at":crate::store::now()}
+        ]});
+        save(&s,&json!({"chats":[original]}),false).unwrap();
+        crate::activity::prune(&s).unwrap();
+        let chat=s.doc(KIND,original["id"].as_str().unwrap()).unwrap();
+        assert_eq!(chat["turns"][0]["answer"],"Use the east gate.");
+        assert_eq!(chat["turns"][0]["sources"][0]["id"],current);
+        assert_eq!(chat["turns"][1]["answer"],"To tomorrow!");
+        let prior=s.get("activityEpoch").unwrap();
+        let mut open=chat["turns"].clone();
+        for t in open.as_array_mut().unwrap() {t["epoch"]=prior.clone();}
+        crate::activity::forget(&s,&json!({"scope":"hour"})).unwrap();
+        let view=snapshot(&s,&json!({"transient":open})).unwrap();
+        assert_eq!(view["transient"].as_array().unwrap().len(),1);
+        assert_eq!(view["chats"][0]["turns"].as_array().unwrap().len(),1);
+        assert!(!view.to_string().contains("tomorrow!"));
+        drop(s);
+        let s=Store::with_key(d.path().into(),&[17;32]).unwrap();
+        crate::activity::init(&s).unwrap();
+        assert_eq!(list(&s).unwrap()[0]["turns"][0]["answer"],"Use the east gate.");
+    }
+
+    #[test]
+    fn forgetting_the_last_hour_also_expires_a_never_saved_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::with_key(dir.path().into(), &[21; 32]).unwrap();
+        crate::activity::init(&s).unwrap();
+        let epoch = s.get("activityEpoch").unwrap();
+        let open = json!([{"question":"Tea?","answer":"Mint","at":now(),"epoch":epoch}]);
+        crate::activity::forget(&s, &json!({"scope":"hour"})).unwrap();
+        let view = snapshot(&s, &json!({"transient":open})).unwrap();
+        assert_eq!(view["transient"], json!([]));
+        assert_ne!(view["epoch"], epoch);
     }
 
     #[test]

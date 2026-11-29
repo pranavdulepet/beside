@@ -873,8 +873,18 @@ BOOL beside_guidance_session(void) {
 BOOL beside_overlay_allowed(const char *raw, NSString *bundle) {
     NSDictionary *cfg = [NSJSONSerialization JSONObjectWithData:
         [[NSString stringWithUTF8String:raw] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-    if (![cfg[@"enabled"] boolValue] || !bundle.length || !availableSession() ||
-        protectedApp(bundle) || !screenAccess(NO)) return NO;
+    if (!bundle.length || !availableSession() || protectedApp(bundle) || !screenAccess(NO)) return NO;
+    if ([cfg[@"scope"] isEqual:@"gesture"]) {
+        // Re-evaluated before any AX/pixel read and while the pointer is visible.
+        extern int beside_window_current(const char *);
+        NSDictionary *owner=cfg[@"owner"];
+        if (![owner isKindOfClass:NSDictionary.class] || ![owner[@"bundle"] isEqual:bundle] ||
+            [cfg[@"expires"] doubleValue] <= NSDate.date.timeIntervalSince1970) return NO;
+        NSData *data=[NSJSONSerialization dataWithJSONObject:owner options:0 error:nil];
+        NSString *serialized=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        return serialized && beside_window_current(serialized.UTF8String);
+    }
+    if (![cfg[@"enabled"] boolValue]) return NO;
     return [cfg[@"scope"] isEqual:@"displays"] ||
         (!browser(bundle) && [cfg[@"sources"] containsObject:bundle]);
 }

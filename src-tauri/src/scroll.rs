@@ -87,6 +87,9 @@ pub(crate) fn version_before<'a>(versions: &'a [Value], stamp: &str) -> Option<&
 pub fn approved(s: &Store) -> Res<Vec<Value>> {
     approved_at(&s.root)
 }
+fn metadata(block: &str) -> Option<(&str,&str)> {
+    block.rsplit_once("<!-- beside ").or_else(|| block.rsplit_once("<!-- sumi "))
+}
 pub(crate) fn approved_at(root: &Path) -> Res<Vec<Value>> {
     let mut all = vec![];
     for sec in SECTIONS {
@@ -95,7 +98,7 @@ pub(crate) fn approved_at(root: &Path) -> Res<Vec<Value>> {
             let Some((title, body)) = block.split_once('\n') else {
                 continue;
             };
-            let Some((sentence, meta)) = body.rsplit_once("<!-- beside ") else {
+            let Some((sentence, meta)) = metadata(body) else {
                 continue;
             };
             let Some(meta) = meta.trim().strip_suffix("-->") else {
@@ -160,8 +163,7 @@ pub(crate) fn write_files(root: &Path, rows: &[Value]) -> Res<()> {
         let mut blocks = old.split("\n## ");
         let mut out = blocks.next().unwrap_or("").to_owned();
         for block in blocks {
-            let meta = block
-                .rsplit_once("<!-- beside ")
+            let meta = metadata(block)
                 .and_then(|(_, tail)| tail.trim().strip_suffix("-->"))
                 .and_then(|raw| serde_json::from_str::<Value>(raw.trim()).ok());
             if let Some(id) = meta.as_ref().and_then(|m| m["id"].as_str()) {

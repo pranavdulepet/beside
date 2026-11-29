@@ -29,37 +29,47 @@ extern "C" {
 }
 const APPS: &[&str] = &["com.apple.mail", "com.apple.MobileSMS", "com.openai.chat"];
 const DAY: i64 = 86400;
+pub(super) fn synthetic_screen() -> bool {
+    static FIXTURE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::args().any(|arg| arg == "--fixture-rpc")
+    });
+    cfg!(test) || (cfg!(debug_assertions) && *FIXTURE)
+}
 pub fn init(s: &Store) -> Res<()> {
     vectors::init(s)?;
     crate::floating_chats::import_quotes::upgrade(s)?;
     prune(s)?;
     crate::activity_files::sync(s)
 }
+fn remove_screens(tx: &rusqlite::Transaction<'_>, delete: &str, args: impl rusqlite::Params) -> Res<usize> {
+    let mut stmt = tx.prepare(delete).msg()?;
+    let removed = stmt.query_map(args, |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))
+        .msg()?.collect::<rusqlite::Result<std::collections::HashMap<_,_>>>().msg()?;
+    if !removed.is_empty() {
+        crate::floating_chats::import_quotes::screens_changed(tx,&removed)?;
+    }
+    Ok(removed.len())
+}
 pub fn prune(s: &Store) -> Res<()> {
+    let _edit = s.activity_edit.lock().unwrap();
     let mut db = s.db.lock().unwrap();
     let tx = db.transaction().msg()?;
     let stamp = Utc::now().timestamp();
     tx.execute("DELETE FROM proactive_dismissals WHERE expires<=?", [stamp]).msg()?;
-    let expired = tx
-        .execute("DELETE FROM activity WHERE stamp<?", [stamp - 30 * DAY])
-        .msg()?;
+    let expired = remove_screens(&tx, "DELETE FROM activity WHERE stamp<? RETURNING id,body", [stamp - 30 * DAY])?;
     let images = tx
         .execute(
             "DELETE FROM activity_previews WHERE event IN (SELECT id FROM activity WHERE stamp<?)",
             [stamp - DAY],
         )
         .msg()?;
-    if expired + images > 0 {
-        tx.execute(
-            "INSERT OR REPLACE INTO kv VALUES ('activityEpoch',?)",
-            [json!(id()).to_string()],
-        )
-        .msg()?;
+    if images > 0 && expired == 0 {
+        crate::floating_chats::import_quotes::screens_changed(&tx,&Default::default())?;
     }
     tx.commit().msg()?;
     drop(db);
     if expired > 0 {
-        crate::activity_files::sync(s)?;
+        crate::activity_files::sync_locked(s)?;
     }
     Ok(())
 }
@@ -421,6 +431,7 @@ pub fn revisit_front(s: &Store) -> Res<()> {
     Ok(())
 }
 pub fn sample(s: &Store) -> Res<()> {
+    if synthetic_screen() { return Ok(()); }
     let c = config(s)?;
     if c["enabled"] != true {
         return Ok(());
@@ -541,6 +552,8 @@ pub fn observed_source(c: &Value) -> Option<&str> {
 pub fn label(source: &str) -> &str {
     match source {
         "display" => "Screen",
+        "import-note" => "Notes",
+        "import-mail" => "Mail",
         "com.apple.mail" => "Mail",
         "com.apple.MobileSMS" => "Messages",
         "com.openai.chat" => "ChatGPT",
@@ -550,7 +563,7 @@ pub fn label(source: &str) -> &str {
 fn event(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let source = r.get::<_, String>(1)?;
     Ok(
-        json!({"id":r.get::<_,String>(0)?,"source":source,"label":label(&source),"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"stamp":r.get::<_,i64>(4)?}),
+        json!({"id":r.get::<_,String>(0)?,"source":source,"label":label(&source),"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"stamp":r.get::<_,Option<i64>>(4)?, "kind":source.strip_prefix("import-")}),
     )
 }
 fn recent(s: &Store, n: i64) -> Res<Vec<Value>> {
@@ -688,52 +701,43 @@ pub fn forget(s: &Store, a: &Value) -> Res<Value> {
     let _g = s.activity_edit.lock().unwrap();
     let mut c = config(s)?;
     c["generation"] = json!(id());
-    s.set("activitySettings", &c)?;
     crate::point::expire(true);
     crate::proactive::clear_active(s);
     workspace::clear();
-    let db = s.db.lock().unwrap();
-    match a["scope"].as_str() {
-        Some("hour") => db.execute(
-            "DELETE FROM activity WHERE stamp>=?",
-            [Utc::now().timestamp() - 3600],
-        ),
-        Some("event") => db.execute(
-            "DELETE FROM activity WHERE id=?",
-            [ident(a["id"].as_str().unwrap_or(""))?],
-        ),
-        Some("source")
-            if a["source"] == "display"
-                || valid_source(a["source"].as_str().unwrap_or(""))
-                || c["names"][a["source"].as_str().unwrap_or("")].is_string() =>
-        {
-            db.execute(
-                "DELETE FROM activity WHERE source=?",
-                [a["source"].as_str()],
-            )
+    let mut db = s.db.lock().unwrap();
+    let tx = db.transaction().msg()?;
+    let cutoff = Utc::now().timestamp() - 3600;
+    let removed = match a["scope"].as_str() {
+        Some("hour") => remove_screens(&tx, "DELETE FROM activity WHERE stamp>=? RETURNING id,body", [cutoff])?,
+        Some("event") => remove_screens(&tx, "DELETE FROM activity WHERE id=? RETURNING id,body", [ident(a["id"].as_str().unwrap_or(""))?])?,
+        Some("source") if a["source"] == "display" || valid_source(a["source"].as_str().unwrap_or(""))
+            || c["names"][a["source"].as_str().unwrap_or("")].is_string() =>
+            remove_screens(&tx, "DELETE FROM activity WHERE source=? RETURNING id,body", [a["source"].as_str()])?,
+        Some("all") => {
+            tx.execute_batch("DELETE FROM activity; DELETE FROM proactive_dismissals; DELETE FROM proactive_feedback;
+                DELETE FROM imported_passages; DELETE FROM activity_vectors; DELETE FROM docs WHERE kind='floatingChat';").msg()?;
+            0
         }
-        Some("all") => db.execute("DELETE FROM activity", []),
         _ => return Err("Choose what to forget.".into()),
+    };
+    if a["scope"] == "hour" {
+        crate::floating_chats::forget_since(&tx, cutoff)?;
+        // An unsaved sheet can contain recent turns even in an empty notebook.
+        if removed == 0 {
+            crate::floating_chats::import_quotes::screens_changed(&tx, &Default::default())?;
+        }
+        let epoch = Store::get_from(&tx, "activityEpoch")?;
+        tx.execute("INSERT OR REPLACE INTO kv VALUES('hourForget',?)",
+            [json!({"epoch":epoch,"cutoff":cutoff}).to_string()]).msg()?;
+    } else if a["scope"] == "all" {
+        tx.execute("INSERT OR REPLACE INTO kv VALUES ('activityEpoch',?)",[json!(id()).to_string()]).msg()?;
     }
-    .msg()?;
-    if a["scope"] == "all" {
-        db.execute("DELETE FROM proactive_dismissals", []).msg()?;
-        db.execute("DELETE FROM proactive_feedback", []).msg()?;
-        db.execute("DELETE FROM imported_passages", []).msg()?;
-        db.execute("DELETE FROM docs WHERE kind='floatingChat'", []).msg()?;
-    } else if a["scope"] == "hour" {
-        db.execute("DELETE FROM docs WHERE kind='floatingChat' AND json_extract(v,'$.updatedAt')>=?", [(Utc::now().timestamp()-3600)*1000]).msg()?;
+    if a["scope"] == "all" || (a["scope"] == "hour" && Store::get_from(&tx,"lastObservedAt")?.as_i64().is_some_and(|t| t>=cutoff)) {
+        tx.execute("INSERT OR REPLACE INTO kv VALUES ('lastObservedAt','null')",[]).msg()?;
     }
+    tx.execute("INSERT OR REPLACE INTO kv VALUES ('activitySettings',?)",[c.to_string()]).msg()?;
+    tx.commit().msg()?;
     drop(db);
-    if a["scope"] == "all"
-        || (a["scope"] == "hour"
-            && s.get("lastObservedAt")?
-                .as_i64()
-                .is_some_and(|t| t >= Utc::now().timestamp() - 3600))
-    {
-        s.set("lastObservedAt", &Value::Null)?;
-    }
-    s.set("activityEpoch", &json!(id()))?;
     crate::activity_files::sync_locked(s)?;
     Ok(Value::Null)
 }
@@ -803,8 +807,17 @@ pub(crate) fn private_model(s: &Store) -> Option<Value> {
 fn search(s: &Store, question: &str, prior: &[String]) -> Res<Vec<Value>> {
     search_excluding(s, question, prior, "", "", question, (false, false))
 }
+#[cfg(debug_assertions)]
+pub(crate) fn index_for_evaluation(s: &Store) -> Res<Value> {
+    vectors::backfill(s,10000,||true)?;
+    s.db.lock().unwrap().query_row("SELECT count(*) FROM activity_vectors",[],|r|r.get::<_,i64>(0)).map(|n|json!(n)).msg()
+}
 pub(crate) fn search_for_agent(s: &Store, query: &str) -> Res<Vec<Value>> {
     search(s, query, &[])
+}
+fn visible_sources(cfg: &Value) -> String {
+    if cfg["enabled"] != true || cfg["scope"] == "on-demand" { return "[]".into(); }
+    if cfg["scope"] == "displays" { json!(["display"]).to_string() } else { cfg["sources"].to_string() }
 }
 pub(crate) fn search_excluding(
     s: &Store, question: &str, prior: &[String],
@@ -814,9 +827,10 @@ pub(crate) fn search_excluding(
     let tokens = conversation::words(question);
     let today = Local::now().date_naive();
     let lower = time_reference.to_lowercase();
-    let date = if lower.contains("yesterday") {
+    let event_time = ["saw","looked","read","viewed","opened","discussed","doing","worked","screen","yesterday’s screen","history"].iter().any(|cue| lower.split_whitespace().any(|word|word.trim_matches(|c:char|!c.is_alphabetic())==*cue));
+    let date = if event_time && lower.contains("yesterday") {
         today.pred_opt()
-    } else if lower.contains("today") {
+    } else if event_time && lower.contains("today") {
         Some(today)
     } else {
         None
@@ -837,67 +851,44 @@ pub(crate) fn search_excluding(
             ))
         })
         .unwrap_or((start, i64::MAX));
-    let terms = tokens
-        .iter()
-        .filter(|t| {
-            !matches!(
-                t.as_str(),
-                "yesterday"
-                    | "today"
-                    | "last"
-                    | "other"
-                    | "something"
-                    | "anything"
-                    | "recently"
-                    | "just"
-                    | "looked"
-            )
-        })
-        .take(32)
-        .map(|t| format!("\"{t}\""))
-        .collect::<Vec<_>>();
-    // Apply an explicit source request before ranking so duplicate browser captures
-    // cannot displace a note or email from the candidate list.
-    let source_filter = "(?6=0 AND ?7=0
-        OR (?6 AND (a.source='com.apple.Notes' OR a.title LIKE 'Notes · %' OR a.title LIKE '% · Notes active'))
-        OR (?7 AND (a.source IN ('com.apple.mail','site:mail.google.com') OR a.title LIKE 'Mail · %' OR a.title LIKE '% · Mail active' OR a.title LIKE '% · Microsoft Outlook active')))";
+    let mut terms: Vec<_> = tokens.iter().filter(|t| !matches!(t.as_str(),
+        "yesterday" | "today" | "last" | "other" | "something" | "anything" | "recently" | "just" | "looked"))
+        .map(|t| format!("\"{t}\"")).collect();
+    terms.sort();
+    terms.truncate(64);
+    let cfg = config(s)?;
+    let visible = visible_sources(&cfg);
     let vector = (!terms.is_empty()).then(|| vectors::embed(s, question));
     let db = s.db.lock().unwrap();
     let mut ranked = Vec::new();
-    let mut found = std::collections::HashSet::new();
+    let filter = "((a.stamp IS NULL AND ?9) OR (a.stamp>=?2 AND a.stamp<?3 AND a.source IN (SELECT value FROM json_each(?8))))
+        AND (?4='' OR a.title<>?4) AND (?5='' OR substr(a.title,-length(?5))<>?5)
+        AND ((?6=0 AND ?7=0) OR (?6 AND (a.source IN ('import-note','com.apple.Notes') OR a.title LIKE 'Notes · %' OR a.title LIKE '% · Notes active'))
+        OR (?7 AND (a.source IN ('import-mail','com.apple.mail','site:mail.google.com') OR a.title LIKE 'Mail · %' OR a.title LIKE '% · Mail active' OR a.title LIKE '% · Microsoft Outlook active')))";
     if !terms.is_empty() {
-        let mut q=db.prepare(&format!("SELECT a.id,a.source,a.title,a.body,a.stamp FROM activity_search JOIN activity a ON a.rowid=activity_search.rowid WHERE activity_search MATCH ? AND a.stamp>=? AND a.stamp<? AND (?4='' OR a.title<>?4) AND (?5='' OR substr(a.title,-length(?5))<>?5) AND {source_filter} ORDER BY bm25(activity_search,3,1,2),a.stamp DESC LIMIT 16")).msg()?;
-        for row in q
-            .query_map(params![terms.join(" OR "), since, until, excluded_title, excluded_suffix, notes, mail], event)
-            .msg()?
-        {
-            let v = row.msg()?;
-            if found.insert(v["id"].to_string()) {
-                ranked.push(v)
-            }
-        }
+        let lexical = format!("SELECT a.id,a.source,a.title,a.body,a.stamp FROM passage_search
+            JOIN retrieval_passages a ON a.search_rowid=passage_search.rowid
+            WHERE passage_search MATCH ?1 AND {filter} ORDER BY bm25(passage_search,4,1),a.id LIMIT 24");
+        let mut stmt = db.prepare(&lexical).msg()?;
+        ranked = stmt.query_map(params![terms.join(" OR "),since,until,excluded_title,excluded_suffix,
+            notes,mail,visible,date.is_none()],event).msg()?.collect::<rusqlite::Result<_>>().msg()?;
     }
     if let Some(vector) = vector {
-        let sql = if notes || mail || !excluded_title.is_empty() || !excluded_suffix.is_empty() || date.is_some() {
-            format!("SELECT a.id,a.source,a.title,a.body,a.stamp FROM activity a JOIN activity_vectors v ON v.event_id=a.id WHERE a.stamp>=?2 AND a.stamp<?3 AND (?4='' OR a.title<>?4) AND (?5='' OR substr(a.title,-length(?5))<>?5) AND {source_filter} AND v.space=?8 AND vec_distance_l2(v.feature,?1)<0.78 ORDER BY vec_distance_l2(v.feature,?1),a.stamp DESC,a.id LIMIT 16")
-        } else {
-            format!("SELECT a.id,a.source,a.title,a.body,a.stamp FROM (SELECT event_id,distance FROM activity_vectors WHERE feature MATCH ?1 AND space=?8 AND k=64 ORDER BY distance) AS hit JOIN activity a ON a.id=hit.event_id WHERE a.stamp>=?2 AND a.stamp<?3 AND (?4='' OR a.title<>?4) AND (?5='' OR substr(a.title,-length(?5))<>?5) AND {source_filter} AND hit.distance<0.78 ORDER BY hit.distance,a.stamp DESC,a.id LIMIT 16")
-        };
-        let mut stmt = db.prepare(&sql).msg()?;
-        let rows = stmt
-            .query_map(
-                params![vector.feature, since, until, excluded_title, excluded_suffix, notes, mail, vector.space],
-                event,
-            )
-            .msg()?;
-        let semantic = rows.collect::<Result<Vec<_>, _>>().msg()?;
-        ranked = vectors::fuse(ranked, semantic);
-        found = ranked.iter().map(|v| v["id"].to_string()).collect();
+        let semantic = format!("SELECT a.id,a.source,a.title,a.body,a.stamp FROM
+            (SELECT event_id,distance FROM activity_vectors WHERE feature MATCH ?1 AND space=?10 AND k=16
+             AND event_id IN (SELECT a.id FROM retrieval_passages a
+                JOIN activity_vectors iv ON iv.event_id=a.id WHERE {filter}) ORDER BY distance) hit
+            JOIN retrieval_passages a ON a.id=hit.event_id WHERE hit.distance<0.78 ORDER BY hit.distance,a.id");
+        let mut stmt = db.prepare(&semantic).msg()?;
+        let rows = stmt.query_map(params![vector.feature,since,until,excluded_title,excluded_suffix,
+            notes,mail,visible,date.is_none(),vector.space],event).msg()?.collect::<rusqlite::Result<_>>().msg()?;
+        ranked = vectors::fuse(ranked, rows);
     }
+    let mut found: std::collections::HashSet<_> = ranked.iter().map(|v|v["id"].to_string()).collect();
     for id in prior.iter().filter(|_| !notes && !mail && excluded_title.is_empty() && excluded_suffix.is_empty()) {
         if let Ok(v) = db.query_row(
-            "SELECT id,source,title,body,stamp FROM activity WHERE id=? AND stamp>=? AND stamp<?",
-            params![id, since, until],
+            "SELECT id,source,title,body,stamp FROM retrieval_passages WHERE id=? AND (stamp IS NULL AND ?5 OR stamp>=?2 AND stamp<?3 AND source IN (SELECT value FROM json_each(?4)))",
+            params![id, since, until,visible,date.is_none()],
             event,
         ) {
             if found.insert(v["id"].to_string()) {
@@ -920,8 +911,8 @@ pub(crate) fn search_excluding(
             .iter()
             .any(|w| lower.contains(w)))
     {
-        let mut q=db.prepare("SELECT id,source,title,body,stamp FROM activity WHERE stamp>=? AND stamp<? ORDER BY stamp DESC,rowid DESC LIMIT 6").msg()?;
-        for row in q.query_map(params![since, until], event).msg()? {
+        let mut q=db.prepare("SELECT id,source,title,body,stamp FROM activity WHERE stamp>=? AND stamp<? AND source IN (SELECT value FROM json_each(?3)) ORDER BY stamp DESC,rowid DESC LIMIT 6").msg()?;
+        for row in q.query_map(params![since, until,visible], event).msg()? {
             ranked.push(row.msg()?)
         }
     }
@@ -930,7 +921,7 @@ pub(crate) fn search_excluding(
             .iter()
             .any(|w| lower.contains(w));
         let later = ["after", "happened next"].iter().any(|w| lower.contains(w));
-        if (earlier || later) && !notes && !mail && excluded_title.is_empty() && excluded_suffix.is_empty() {
+        if head["stamp"].is_i64() && (earlier || later) && !notes && !mail && excluded_title.is_empty() && excluded_suffix.is_empty() {
             let stamp = head["stamp"].as_i64().unwrap_or(0);
             let range = if earlier {
                 (since.max(stamp - 900), stamp - 1)
@@ -938,13 +929,13 @@ pub(crate) fn search_excluding(
                 (stamp + 1, until.min(stamp + 900))
             };
             let sql = if earlier {
-                "SELECT id,source,title,body,stamp FROM activity WHERE stamp BETWEEN ? AND ? ORDER BY stamp DESC LIMIT 1"
+                "SELECT id,source,title,body,stamp FROM activity WHERE stamp BETWEEN ? AND ? AND source IN (SELECT value FROM json_each(?3)) ORDER BY stamp DESC LIMIT 1"
             } else {
-                "SELECT id,source,title,body,stamp FROM activity WHERE stamp BETWEEN ? AND ? ORDER BY stamp LIMIT 1"
+                "SELECT id,source,title,body,stamp FROM activity WHERE stamp BETWEEN ? AND ? AND source IN (SELECT value FROM json_each(?3)) ORDER BY stamp LIMIT 1"
             };
             use rusqlite::OptionalExtension;
             if let Some(neighbor) = db
-                .query_row(sql, params![range.0, range.1], event)
+                .query_row(sql, params![range.0, range.1,visible], event)
                 .optional()
                 .msg()?
             {
@@ -960,19 +951,56 @@ pub fn recall_request(s: &Store, question: &str) -> Res<bool> {
     static CUE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\b(on my (mac|screen)|in (mail|messages|safari|chrome)|my (inbox|browser)|(?:i|we) (?:just |was |were )?(?:saw|read|discuss|discussed|scroll|scrolled|text|texted|email|emailed|looked|looking)|did (?:i|we) (?:see|read|discuss|send|open|look)|what was (?:that|the other))\b").unwrap()
     });
-    if !(CUE.is_match(question) || crate::web_search::current_screen_question(question)) || s.get("activitySettings")?.is_null() {
-        return Ok(false);
-    }
-    s.db.lock()
-        .unwrap()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM activity WHERE stamp>=?)",
-            [Utc::now().timestamp() - 30 * DAY],
-            |r| r.get::<_, bool>(0),
-        )
-        .msg()
+    if crate::desk_tools::archive_question(question) { return Ok(false); }
+    let explicit = CUE.is_match(question) || crate::web_search::current_screen_question(question);
+    let hits = search(s,question,&[])?;
+    let words = conversation::words(question);
+    let matching = hits.iter().any(|r| {
+        let content=conversation::words(&format!("{} {}",r["title"].as_str().unwrap_or(""),r["body"].as_str().unwrap_or("")));
+        words.intersection(&content).count() >= 2
+    });
+    Ok(matching || explicit && (!hits.is_empty() || latest_screen(s,&Value::Null,Utc::now().timestamp())?.is_some()))
 }
 // Start at a matching passage when the relevant words occur below the first screenful.
+// Attach only checkable evidence to a reply. A near neighbour used during
+// retrieval is not necessarily a source for anything in the final answer.
+fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
+    static NUMBER: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\b[0-9]+\b").unwrap());
+    let words = conversation::words(answer);
+    let prompt = conversation::words(question);
+    let lower = answer.to_lowercase();
+    let numbers: std::collections::HashSet<_> = NUMBER.find_iter(answer).map(|m| m.as_str()).collect();
+    hits.iter().filter_map(|hit| {
+        let title = hit["title"].as_str().unwrap_or("").trim();
+        let named = title.len() >= 4 && lower.contains(&title.to_lowercase());
+        let (_, line) = hit["body"].as_str()?.lines().map(str::trim).filter(|l| !l.is_empty())
+            .filter_map(|line| {
+                let evidence = conversation::words(line);
+                let overlap = words.intersection(&evidence).count();
+                let detail = words.intersection(&evidence).any(|word| !prompt.contains(word));
+                let numeric = NUMBER.find_iter(line).any(|m| numbers.contains(m.as_str()));
+                let quoted = line.len() >= 8 && lower.contains(&line.to_lowercase());
+                (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))
+                    .then_some(((quoted, numeric, overlap), line))
+            }).max_by_key(|(score, _)| *score)?;
+        Some(json!({"id":hit["id"],"title":hit["title"],"label":hit["label"],"stamp":hit["stamp"],"quote":line}))
+    }).collect()
+}
+
+// Keep IDs for forgetting an uncited paraphrase without displaying an
+// unrelated candidate as the source of a fact.
+fn uncredited_inputs<'a>(receipts: &[Value], candidates: impl Iterator<Item=&'a Value>) -> Vec<String> {
+    if !receipts.is_empty() { return Vec::new(); }
+    let mut ids: Vec<_> = candidates.filter_map(|row| row["id"].as_str().map(str::to_owned)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn needs_local_evidence(cfg:&Value, hits:&[Value], files:&[Value]) -> bool {
+    !files.is_empty() || hits.first().is_some_and(|row| !crate::brain::shareable_passage(cfg,row))
+}
 pub(crate) fn excerpt(body: &str, question: &str) -> String {
     let chars: Vec<char> = body.chars().collect();
     if chars.len() <= 950 {
@@ -1020,12 +1048,13 @@ fn latest_screen(s: &Store, a: &Value, until: i64) -> Res<Option<Value>> {
     use rusqlite::OptionalExtension;
     // A deictic question belongs to the last few minutes, even when its words
     // also match an unrelated, older observation.
+    let visible = visible_sources(&config(s)?);
     let db = s.db.lock().unwrap();
 
     let since = until - 300;
     let hit = db.query_row(
-            "SELECT id,source,title,body,stamp FROM activity WHERE stamp>=? AND stamp<=?2 AND (?4 IS NULL OR id=?4) ORDER BY stamp DESC,(id=?3) DESC,rowid DESC LIMIT 1",
-            params![since, until, a["anchor"].as_str().unwrap_or(""), a["previewId"].as_str()], event
+            "SELECT id,source,title,body,stamp FROM activity WHERE stamp>=? AND stamp<=?2 AND (?4 IS NULL OR id=?4) AND source IN (SELECT value FROM json_each(?5)) ORDER BY stamp DESC,(id=?3) DESC,rowid DESC LIMIT 1",
+            params![since, until, a["anchor"].as_str().unwrap_or(""), a["previewId"].as_str(),visible], event
         ).optional().msg()?;
     Ok(hit)
 }
@@ -1594,7 +1623,7 @@ fn answer_selection(
     check()?;
     let input = selected_text_context(s, a, question, selection)?;
     let opts = crate::brain::BrainOpts {
-        max_tokens: 400, direct_reply: true, image_base64: None, requires_image: false, job: "selection", allow_cloud: true, ..Default::default()
+        max_tokens: 400, direct_reply: true, image_base64: None, requires_image: false, job: "selection", allow_cloud: false, ..Default::default()
     };
     let mut denied = None;
     check()?;
@@ -1618,7 +1647,8 @@ pub fn ask_with_phases(
     if question.is_empty() || question.chars().count() > 3000 {
         return Err("Ask a question under 3,000 characters.".into());
     }
-    let epoch = s.get("activityEpoch")?;
+    let request = crate::brain::CloudGrant::capture(s)?;
+    let epoch = request.epoch().clone();
     if (a["previousTurn"].is_string() || a["history"].as_array().is_some_and(|h| !h.is_empty()))
         && a["epoch"] != epoch {
         return Err("Your sources changed. Reopen the chat to continue.".into());
@@ -1642,7 +1672,7 @@ pub fn ask_with_phases(
     };
     if let Some(topic) = public_topic {
         phase("web");
-        return guide_answer(s, &json!({"publicQuery":topic,"sourcesOnly":true}), &topic, &epoch, sink, phase);
+        return guide_answer(s, &json!({"publicQuery":topic,"sourcesOnly":true}), &topic, &request, sink, phase);
     }
 
     if let Some(answer) = crate::point::ask_on_demand(s, a, question, &epoch, sink, phase)? {
@@ -1656,7 +1686,7 @@ pub fn ask_with_phases(
             let cfg = config(s)?;
             let generation = &trip["generation"];
             if s.get("activityEpoch")? != epoch || &cfg["generation"] != generation { return Err("Your sources changed. Ask again.".into()); }
-            if let Some(first) = answer["answer"].as_str() { sink(first); }
+            phase("weather");
             trip_weather::attach(&mut answer, &trip);
             if s.get("activityEpoch")? != epoch || &config(s)?["generation"] != generation {
                 return Err("Your sources changed. Ask again.".into());
@@ -1673,7 +1703,7 @@ pub fn ask_with_phases(
                 context["history"] = json!([]);
                 context["gesture"] = Value::Null;
                 context["selectedPlan"] = chosen["id"].clone();
-                return guide_answer(s, &context, task["question"].as_str().unwrap_or(""), &epoch, sink, phase);
+                return guide_answer(s, &context, task["question"].as_str().unwrap_or(""), &request, sink, phase);
             }
         }
     }
@@ -1873,7 +1903,7 @@ pub fn ask_with_phases(
     }
     if a["awaitingSearchCity"] == true && crate::web_search::city(question).is_some() {
         if let Some(previous) = a["previous"].as_str().filter(|q| crate::web_search::outing(q, &Value::Null)) {
-            return guide_answer(s, a, &format!("{previous} in {question}"), &epoch, sink, phase);
+            return guide_answer(s, a, &format!("{previous} in {question}"), &request, sink, phase);
         }
     }
     if shopping::asks_for_plan(question)
@@ -1895,7 +1925,7 @@ pub fn ask_with_phases(
         } else {
             phase("thinking");
         }
-        let mut res = guide_answer(s, a, question, &epoch, sink, phase)?;
+        let mut res = guide_answer(s, a, question, &request, sink, phase)?;
         if !saved_memories.is_empty() {
             res["savedMemories"] = json!(saved_memories);
         }
@@ -1969,9 +1999,7 @@ pub fn ask_with_phases(
             {
                 hits.push(anchored);
             } else if config(s)?["enabled"] == true {
-                if let Some(latest) = self::recent(s, 1)?
-                    .into_iter()
-                    .find(|r| r["stamp"].as_i64().unwrap_or(0) >= Utc::now().timestamp() - 300)
+                if let Some(latest) = latest_screen(s, &Value::Null, Utc::now().timestamp())?
                 {
                     hits.push(latest);
                 }
@@ -2010,7 +2038,9 @@ pub fn ask_with_phases(
     if !files.is_empty() {
         hits.truncate(3);
     }
-    let history:Vec<_>=a["history"].as_array().into_iter().flatten().rev().take(5).collect::<Vec<_>>().into_iter().rev().map(|r|json!({"sharedWith":r["sharedWith"],"user":r["question"].as_str().unwrap_or("").chars().take(320).collect::<String>(),"assistant":r["answer"].as_str().unwrap_or("").chars().take(520).collect::<String>()})).collect();
+    let history: Vec<_> = a["history"].as_array().into_iter().flatten().rev()
+        .take(crate::floating_chats::task_context::RECENT).collect::<Vec<_>>().into_iter().rev()
+        .map(|r| json!({"sharedWith":r["sharedWith"], "user":r["question"], "assistant":r["answer"]})).collect();
     let history = if recent { Vec::new() } else { history };
     if !history.is_empty() && a["epoch"] != epoch {
         return Err("Your sources changed. Start a fresh question.".into());
@@ -2035,7 +2065,7 @@ pub fn ask_with_phases(
             ) || (t == "screen" && !wants_live_guidance)
         });
     let requires_evidence = recent || names_an_image || a["allowGeneral"] != true || !previous.is_empty() || asks_history;
-    if (hits.is_empty() || (wants_live_guidance && !pixel_question)) && files.is_empty() && !requires_evidence {
+    if hits.is_empty() && files.is_empty() && !requires_evidence {
         let (profile, remembered) = personal_memory_bundle(s, question, false)?;
         let wants_guidance = wants_live_guidance;
         let snap = if wants_guidance {
@@ -2138,7 +2168,7 @@ pub fn ask_with_phases(
             &payload,
             &opts,
             snap["wid"].is_number().then_some(&snap),
-            &epoch,
+            &request,
             enable_tools,
             &mut clean_emit,
             phase,
@@ -2159,9 +2189,11 @@ pub fn ask_with_phases(
             (raw, Vec::new())
         };
         crate::overlay::present(s,&snap,&mut highlights);
+        let sources = receipts(&artifacts.memory_sources, question, &answer);
+        let source_inputs = uncredited_inputs(&sources, artifacts.memory_sources.iter());
         let mut out = json!({
             "answer": answer,
-            "sources": artifacts.memory_sources,
+            "sources": sources, "sourceInputs":source_inputs,
             "files": artifacts.file_sources,
             "webSources": artifacts.web_sources,
             "notes": [],
@@ -2213,7 +2245,7 @@ pub fn ask_with_phases(
             } else {
                 text.chars().take(360).collect()
             };
-            json!({"number":i+1,"app":e["label"],"title":e["title"],"date":local_date(e),"visible_text":visible_text})
+            json!({"number":i+1,"id":e["id"],"source":e["source"],"app":e["label"],"title":e["title"],"date":e["stamp"].as_i64().map(|_|local_date(e)),"visible_text":visible_text})
         })
         .collect();
     for (i, f) in files.iter().enumerate() {
@@ -2232,7 +2264,7 @@ pub fn ask_with_phases(
         .collect::<Vec<_>>();
     let preference_query = format!("{} {}", question, hits.first().and_then(|row| row["title"].as_str()).unwrap_or(""));
     let (profile, remembered) = personal_memory_bundle(s, &preference_query, false)?;
-    let wants_guidance = a["ignoreScreen"]!=true && !recent && crate::overlay::wants_guidance(question);
+    let wants_guidance = wants_live_guidance;
     let snap = if wants_guidance {
         phase("pointing");
         crate::overlay::live_elements(s)
@@ -2285,6 +2317,7 @@ pub fn ask_with_phases(
     let mut brain_meta = crate::brain::status(s).unwrap_or_default();
     // Keep the exact same COMPANION_SYSTEM prefix as the general path so warm_prefix KV cache hits 100%.
     let mut system = String::from(COMPANION_SYSTEM);
+    system.push_str(" Answer questions about saved facts from the supplied passages. If two sources disagree, report both versions and name the sources unless one clearly supersedes the other. If the requested detail is missing, say so.");
     if wants_point {
         system.push_str(" Use screen_elements (each has its visible label and region) to name the control and its location clearly in prose, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
     }
@@ -2309,7 +2342,7 @@ pub fn ask_with_phases(
         image_base64: image_preview.as_deref(),
         requires_image: pixel_question && (!hits.is_empty() || names_an_image),
         job: "screen-memory",
-        allow_cloud: true,
+        allow_cloud: !needs_local_evidence(&config(s)?,&hits,&files),
     };
     phase(if wants_point { "pointing" } else { "thinking" });
     let visual_question;
@@ -2325,7 +2358,7 @@ pub fn ask_with_phases(
         evidence,
         &opts,
         snap["wid"].is_number().then_some(&snap),
-        &epoch,
+        &request,
         enable_tools,
         &mut emit,
         phase,
@@ -2358,11 +2391,13 @@ pub fn ask_with_phases(
     if s.get("activityEpoch")? != epoch {
         return Err("Your sources changed. Ask again to use the current evidence.".into());
     }
-    let mut sources_out: Vec<Value> = hits
-        .iter()
-        .map(|v| json!({"id":v["id"],"label":v["label"],"title":v["title"],"stamp":v["stamp"]}))
-        .collect();
-    for extra in extra_artifacts.memory_sources {
+    let mut sources_out = if fallback || pixel_question {
+        hits.iter().map(|row| json!({"id":row["id"],"label":row["label"],
+            "title":row["title"],"stamp":row["stamp"]})).collect()
+    } else {
+        receipts(&hits, question, &answer)
+    };
+    for extra in receipts(&extra_artifacts.memory_sources, question, &answer) {
         if !sources_out.iter().any(|s| s["id"] == extra["id"]) {
             sources_out.push(extra);
         }
@@ -2373,9 +2408,11 @@ pub fn ask_with_phases(
             files_out.push(extra);
         }
     }
+    let source_inputs = uncredited_inputs(&sources_out, hits.iter().chain(&extra_artifacts.memory_sources));
     let mut out = json!({
         "answer": answer,
         "sources": sources_out,
+        "sourceInputs":source_inputs,
         "files": files_out,
         "webSources": extra_artifacts.web_sources,
         "notes": habits,
@@ -2956,30 +2993,22 @@ fn guide_text(
         image_base64: None,
         requires_image: false,
         job: "query-plan",
-        allow_cloud: true,
+        allow_cloud: false,
         ..Default::default()
     };
     crate::brain::infer(s, system, input, &opts, sink).map(|(text, _)| text)
 }
 // Match a spoken note title against local Notes titles before generic text similarity.
 // This keeps a conversation that mentions a note from outranking the note itself.
-fn named_notes(s: &Store, q: &str, settings: &Value) -> Res<Vec<Value>> {
+fn named_notes(s: &Store, q: &str, _settings: &Value) -> Res<Vec<Value>> {
     let lower = q.to_lowercase();
     if !["note", "document"].iter().any(|word| lower.contains(word)) {
         return Ok(vec![]);
     }
     let terms = conversation::words(q);
-    let db = s.db.lock().unwrap();
-    let mut stmt=db.prepare("SELECT id,source,title,body,stamp FROM activity WHERE title LIKE 'Notes · %' AND stamp>=? ORDER BY stamp DESC LIMIT 180").msg()?;
-    let rows = stmt
-        .query_map([Utc::now().timestamp() - 30 * DAY], event)
-        .msg()?;
+    let rows = search_excluding(s,q,&[],"","","",(true,false))?;
     let mut found = Vec::new();
     for row in rows {
-        let row = row.msg()?;
-        if !allowed(settings, row["source"].as_str().unwrap_or("")) {
-            continue;
-        }
         let name = row["title"]
             .as_str()
             .unwrap_or("")
@@ -3063,10 +3092,11 @@ fn guide_answer(
     s: &Store,
     a: &Value,
     q: &str,
-    epoch: &Value,
+    request: &crate::brain::CloudGrant,
     sink: &mut dyn FnMut(&str),
     phase: &mut dyn FnMut(&str),
 ) -> Res<Value> {
+    let epoch = request.epoch();
     use crate::web_search;
     let standalone = web_search::confirmed_topic(q, a["publicQuery"].as_str())
         .or_else(|| web_search::standalone_query(q));
@@ -3159,7 +3189,7 @@ fn guide_answer(
         && !["my ", "did i ", "did we ", "how long ago", "in this note"]
             .iter()
             .any(|w| lower.contains(w));
-    let planned = if uncertain_reference {
+    let planned = if uncertain_reference && private_model(s).is_some() {
         let result=guide_text(s,"Decide if this question needs public information outside the evidence (e.g. technical documentation, schedules, prices, current facts). If yes write only a short public search query using public terms. If the screen answers it or the request is personal, write NONE. Never include people's names, private messages, paths or credentials.",&json!({"question":q,"pointed":line,"nearby":point["nearby"]}),42,&mut |_|{})?;
         let result = result.lines().next().unwrap_or("").trim().trim_matches('"');
         (result.len() >= 4 && !result.to_uppercase().starts_with("NONE"))
@@ -3195,7 +3225,7 @@ fn guide_answer(
             })
         {
             guide_text(s,"Write only a concise public web search query for the request, resolving references using the pointed label. Keep public product names. Omit names of private people, messages, local paths and personal details. Use the user's own search terms whenever possible.",
-                    &json!({"request":q,"label":line}),48,&mut |_|{})?.trim_matches('"').to_string()
+                    &json!({"request":q,"label":line}),48,&mut |_|{}).unwrap_or_default().trim_matches('"').to_string()
         } else {
             q.to_string()
         };
@@ -3328,7 +3358,7 @@ fn guide_answer(
         if transform && (!cross_source || saved_document.is_some()) && approved.is_none() && !lookup && first_turn {
             let excerpt: String = document.chars().take(6000).collect();
             let opts = crate::brain::BrainOpts { max_tokens: response_token_budget(q),
-                direct_reply: true, job: "edit-note", ..Default::default() };
+                direct_reply: true, job: "edit-note", allow_cloud: false, ..Default::default() };
             phase("thinking");
             let subtract_stock = shopping_list && !["restock", "stock up", "buy again", "buy anyway", "include everything"]
                 .iter().any(|cue| lower.contains(cue));
@@ -3448,12 +3478,12 @@ fn guide_answer(
 
     let mut hits = if !described.is_empty() {
         described
-    } else if needs_memory {
+    } else if !public_only && approved.is_none() && !drafting {
         search(s, &query, &[])?
     } else {
         Vec::new()
     };
-    hits.retain(|h| allowed(&settings, h["source"].as_str().unwrap_or("")));
+    hits.retain(|h| h["kind"].is_string() || allowed(&settings, h["source"].as_str().unwrap_or("")));
     for note in titled.into_iter().rev() {
         hits.retain(|h| h["id"] != note["id"]);
         hits.insert(0, note);
@@ -3477,7 +3507,7 @@ fn guide_answer(
         })
         .take(3)
         .collect();
-    let passages:Vec<_>=hits.iter().map(|h|json!({"title":h["title"],"date":local_date(h),"text":excerpt(h["body"].as_str().unwrap_or(""),q).chars().take(if h["title"].as_str().is_some_and(|t|t.starts_with("Notes · ")){950}else{380}).collect::<String>()})).collect();
+    let passages:Vec<_>=hits.iter().map(|h|json!({"id":h["id"],"source":h["source"],"title":h["title"],"date":h["stamp"].as_i64().map(|_|local_date(h)),"text":excerpt(h["body"].as_str().unwrap_or(""),q).chars().take(if h["title"].as_str().is_some_and(|t|t.starts_with("Notes · ")){950}else{380}).collect::<String>()})).collect();
     let public = web_search::evidence(&pages, approved.as_deref().unwrap_or(q));
     let history: Vec<_> = a["history"]
         .as_array()
@@ -3590,11 +3620,11 @@ fn guide_answer(
         image_base64: live_image,
         requires_image: point.is_object() && asks_for_pixels(q),
         job: "point-and-talk",
-        allow_cloud: true,
+        allow_cloud: point["bundle"] != "com.apple.MobileSMS" && point["app"] != "Messages" && !drafting && !needs_local_evidence(&config(s)?,&hits,&files),
     };
     phase(if wants_point { "pointing" } else { "thinking" });
     let (raw_answer, brain_meta) =
-        crate::brain::infer_for_window(s, &system_owned, &input, &opts, if wants_guidance {snap["wid"].is_number().then_some(&snap)} else {live_image.map(|_|&point)}, &mut emit)?;
+        crate::brain::infer_for_window(s, &system_owned, &input, &opts, if wants_guidance {snap["wid"].is_number().then_some(&snap)} else {live_image.map(|_|&point)}, Some(request), &mut emit)?;
     checked()?;
     let frame_ref=crate::overlay::visual_frame(&snap,&brain_meta);
     let app_name = point["app"]
@@ -3616,10 +3646,7 @@ fn guide_answer(
         output["draftTarget"] = json!(line);
         output["styleCount"] = json!(point["style"].as_array().map(Vec::len).unwrap_or(0));
     }
-    output["sources"] = json!(hits
-        .iter()
-        .map(|h| json!({"id":h["id"],"title":h["title"],"label":h["label"],"stamp":h["stamp"]}))
-        .collect::<Vec<_>>());
+    output["sources"] = json!(receipts(&hits, q, &answer));
     output["webSources"] = json!(pages
         .iter()
         .zip(public.iter())

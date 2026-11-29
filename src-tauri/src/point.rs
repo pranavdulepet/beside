@@ -111,6 +111,7 @@ pub fn dismiss() {
     if let Ok(mut slot) = LAST.lock() {
         if slot.as_ref().is_some_and(|g| g.payload["onDemand"] == true) {
             *slot = None;
+            crate::overlay::clear();
         }
     }
 }
@@ -332,8 +333,12 @@ fn answer_window(
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let previous = &history[history.len().saturating_sub(4)..];
-    let (instructions, input) = if let Some(text) = selected {
+    let previous = &history[history.len().saturating_sub(crate::floating_chats::task_context::RECENT)..];
+    let snap = if selected.is_none() && crate::overlay::wants_guidance(question) {
+        crate::overlay::one_time_elements(s,id)
+    } else { Value::Null };
+    let elements=snap["elements"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let (instructions, mut input) = if let Some(text) = selected {
         (
             activity::SELECTION_INSTRUCTIONS,
             json!({"request":question,"selected_text":text,"this_conversation":previous}),
@@ -343,6 +348,9 @@ fn answer_window(
          json!({"question":question,"app":point["app"],"pointed_line":line,"nearby":nearby,
              "visible_document":document.chars().take(3000).collect::<String>(),"this_conversation":previous}))
     };
+    if !elements.is_empty() {
+        input["visible_controls"] = json!(elements.iter().map(|e| &e["label"]).collect::<Vec<_>>());
+    }
     let opts = crate::brain::BrainOpts {
         max_tokens: if selected.is_some() { 400 } else { 160 },
         direct_reply: true,
@@ -369,10 +377,12 @@ fn answer_window(
         return Err(error);
     }
     read(false)?;
+    let (answer,mut highlights)=crate::overlay::resolve_highlights(question,&answer,elements,None,point["app"].as_str().unwrap_or(""));
+    crate::overlay::present(s,&snap,&mut highlights);
     if !streamed {
         sink(&answer);
     }
-    let mut output = json!({"answer":answer,"usedVisual":brain["usedImage"] == true,"brain":brain,"pointApp":point["app"],"sources":[],"notes":[],"epoch":epoch});
+    let mut output = json!({"answer":answer,"highlights":highlights,"usedVisual":brain["usedImage"] == true,"brain":brain,"pointApp":point["app"],"sources":[],"notes":[],"epoch":epoch});
     if !line.is_empty() {
         output["quote"] = json!(line);
         output["quoteTitle"] = json!(if selected.is_some() {
@@ -382,6 +392,19 @@ fn answer_window(
         });
     }
     Ok(Some(output))
+}
+/// Only the native shortcut can mint this lease. Replaying a saved reply
+/// cannot grant access to a different window or a previous session.
+pub(crate) fn one_time_owner(s: &Store, id: &str) -> Option<(Value,i64)> {
+    let cfg=activity::config(s).ok()?;
+    let epoch=s.get("activityEpoch").ok()?;
+    if cfg["scope"]!="on-demand" || cfg["enabled"]==true || !screen_available() {return None;}
+    let locked=LAST.lock().ok()?;
+    let g=locked.as_ref()?;
+    let left=600u64.checked_sub(g.time.elapsed().as_secs())?;
+    if left==0 || g.id!=id || g.payload["onDemand"]!=true || g.payload["generation"]!=cfg["generation"] || g.payload["epoch"]!=epoch {return None;}
+    let point=&g.payload["point"];
+    Some((crate::overlay::owner(point),chrono::Utc::now().timestamp()+left as i64))
 }
 pub fn target(s: &Store, id: &str) -> Res<Value> {
     let generation=activity::config(s)?["generation"].clone();

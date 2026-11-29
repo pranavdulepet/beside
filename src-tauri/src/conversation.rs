@@ -77,7 +77,7 @@ fn skills_in(dir: &std::path::Path) -> Res<Vec<Value>> {
             let mut body = body.trim_start_matches("<!-- local -->").trim();
             let mut learned = Value::Null;
             if let Some((metadata, rest)) = body
-                .strip_prefix("<!-- beside-method ")
+                .strip_prefix("<!-- beside-method ").or_else(|| body.strip_prefix("<!-- sumi-method "))
                 .and_then(|s| s.split_once(" -->\n"))
             {
                 learned = serde_json::from_str(metadata).unwrap_or(Value::Null);

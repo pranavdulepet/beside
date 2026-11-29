@@ -1,10 +1,8 @@
 // Resolve a description such as "my gear checklist" against observations already
 // in the local index. The label people use in conversation needn't be the title.
-use super::{allowed, conversation, event, Store, DAY};
+use super::{conversation, Store};
 use crate::store::*;
-use chrono::Utc;
 use regex::Regex;
-use rusqlite::params;
 use serde_json::Value;
 use std::{collections::HashSet, sync::LazyLock};
 
@@ -34,30 +32,11 @@ pub(super) fn lookup(s: &Store, question: &str, settings: &Value) -> Res<Vec<Val
             topic.extend(family.iter().map(|t| t.to_string()));
         }
     }
-    let query = topic
-        .iter()
-        .map(|t| format!("\"{t}\""))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let db = s.db.lock().unwrap();
-    let mut stmt = db
-        .prepare(
-            "SELECT a.id,a.source,a.title,a.body,a.stamp
-        FROM activity_search JOIN activity a ON a.rowid=activity_search.rowid
-        WHERE activity_search MATCH ? AND a.title LIKE 'Notes · %' AND a.stamp >= ?
-        ORDER BY bm25(activity_search,4,1,0),a.stamp DESC LIMIT 96",
-        )
-        .msg()?;
-    let rows = stmt
-        .query_map(params![query, Utc::now().timestamp() - 30 * DAY], event)
-        .msg()?;
+    let rows = super::search_excluding(s,&topic.iter().cloned().collect::<Vec<_>>().join(" "),&[],"","","",(true,false))?;
     let question_words = conversation::words(question);
     let mut ranked = Vec::new();
     for row in rows {
-        let row = row.msg()?;
-        if !allowed(settings, row["source"].as_str().unwrap_or("")) {
-            continue;
-        }
+        if row["kind"] != "note" && !super::allowed(settings,row["source"].as_str().unwrap_or("")) { continue; }
         let title = row["title"]
             .as_str()
             .unwrap_or("")

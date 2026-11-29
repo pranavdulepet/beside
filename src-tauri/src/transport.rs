@@ -71,7 +71,7 @@ pub fn start_socket(s: Arc<Store>) -> Res<()> {
         fs::FileTypeExt,
         net::{UnixListener, UnixStream},
     };
-    let path = s.root.join(".beside/agent.sock");
+    let path = s.private().join("agent.sock");
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
         if !meta.file_type().is_socket() {
             return Err("Unexpected file at the notebook socket path.".into());
@@ -110,10 +110,10 @@ fn handle_socket(s: &Store, mut stream: std::os::unix::net::UnixStream) -> Res<(
     let response = seal::rpc(s, token, &frame["request"]);
     writeln!(stream, "{}", json!(response)).msg()
 }
-pub fn relay(root: &std::path::Path, token: &str) -> Res<bool> {
+pub fn relay(private: &std::path::Path, token: &str) -> Res<bool> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
-    let path = root.join(".beside/agent.sock");
+    let path = private.join("agent.sock");
     match UnixStream::connect(&path) {
         Ok(s) => drop(s),
         Err(e)

@@ -73,3 +73,27 @@ The redistributable source archive is built by `python3 scripts/source-archive.p
 ## Publishing a signed model list
 
 Official builds include the model list and its verification key under `catalog/`. They check the signed manifest on `main` weekly while idle. To update it, increment the revision in `catalog/payload.json`, run `swift scripts/sign-catalog.swift catalog/payload.json catalog/models.json` on the release Mac, review the changes and publish the signed manifest to `main`. The signing key lives in macOS Keychain. A publisher may set `BESIDE_CATALOG_URL` to its HTTPS manifest URL and `BESIDE_CATALOG_PUBLIC_KEY` to its base64-encoded 32-byte Ed25519 public key at compile time. The envelope contains `payload` and `signature`, both standard base64. Sign the exact UTF-8 JSON payload bytes. The payload contains an integer `revision` above 1 and an ordered `models` array of Ollama `name` and byte-size `bytes` records. The app rejects invalid signatures and older revisions. Users can disable weekly checks. Models download only on request.
+
+## Evaluate retrieval
+
+The native tests cover source permissions, forgetting, and retrieval after an upgrade. To evaluate ranking on an independent corpus, build the debug binary and run the following command with the original [BEIR SciFact archive](https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip).
+
+```sh
+python3 scripts/eval-retrieval.py /path/to/scifact.zip
+```
+
+The runner verifies the archive digest, imports 5,183 public documents into a temporary notebook and scores all 300 judged queries. It compares SQLite BM25 with the actual assistant retriever before and after local indexing. It reports the first five results and checks that every document was indexed. Scores describe document ranking. The product tests separately exercise the first answer, citation, source access and deletion.
+
+| Retriever | nDCG@5 | Recall@5 |
+| --- | ---: | ---: |
+| SQLite BM25 | 0.6602 | 0.7443 |
+| Beside text index | 0.6771 | 0.7553 |
+| Beside with EmbeddingGemma 300M | 0.6789 | 0.7569 |
+
+The dense run used the bundled runtime and pinned Q8 weights. It put a supporting document in the first five results on 232 of 300 questions. Its gain over Beside’s text index was small on this corpus.
+
+For an end-to-end check, pass an installed Inkling GGUF to the following command. It asks the floating assistant about a disposable workshop handover using Notes, Mail, screen history and a mix of sources. It also checks a missing detail and two contradictory notes. Each result includes the actual reply, cited sources and time to first words.
+
+```sh
+python3 scripts/eval-companion.py --model /path/to/Inkling.gguf
+```

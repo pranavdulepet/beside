@@ -70,6 +70,7 @@ pub fn keychain(service: &str, account: &str) -> Res<Vec<u8>> {
 }
 pub struct Store {
     pub root: PathBuf,
+    pub(crate) location: crate::notebook_location::Notebook,
     pub db: Mutex<Connection>,
     pub edit: Mutex<()>,
     pub activity_edit: Mutex<()>,
@@ -78,38 +79,43 @@ pub struct Store {
     pub reading: std::sync::atomic::AtomicBool,
 }
 impl Store {
+    #[cfg(test)]
     pub fn open(root: PathBuf) -> Res<Self> {
+        Self::open_location(crate::notebook_location::Notebook::at(root))
+    }
+    pub(crate) fn private(&self) -> PathBuf { self.location.private() }
+    pub(crate) fn open_location(location: crate::notebook_location::Notebook) -> Res<Self> {
+        let root = &location.root;
+        fs::create_dir_all(root).msg()?;
+        let lock = fs::File::open(root).msg()?;
+        lock.lock().msg()?;
         let account = hash(&root.to_string_lossy());
-        let key = match security_framework::passwords::get_generic_password(
-            "studio.beside.memory",
-            &account,
-        ) {
-            Ok(k) => k,
-            Err(e) if e.code() == -25300 => {
-                if root.join(".beside/moments.db").exists() {
-                    return Err("The notebook key is missing from Keychain. Restore the key before opening this notebook.".into());
-                }
-                let k = rand::random::<[u8; 32]>();
-                security_framework::passwords::set_generic_password(
-                    "studio.beside.memory",
-                    &account,
-                    &k,
-                )
-                .msg()?;
-                k.to_vec()
+        let service = location.memory_service();
+        let key = match security_framework::passwords::get_generic_password(service,&account) {
+            Ok(key) => key,
+            Err(e) if e.code() == -25300 && !location.exists() => {
+                let key = rand::random::<[u8; 32]>();
+                security_framework::passwords::set_generic_password(service,&account,&key).msg()?;
+                key.to_vec()
             }
+            Err(e) if e.code() == -25300 => return Err("The notebook key is missing from Keychain. Restore the key before opening this notebook.".into()),
             Err(e) => return Err(format!("Unlock your login Keychain to open Beside: {e}")),
         };
-        Self::with_key(root, &key)
+        Self::with_key_at(location,&key)
     }
+    #[cfg(any(test, debug_assertions))]
     pub fn with_key(root: PathBuf, key: &[u8]) -> Res<Self> {
-        for dir in ["", ".beside", "scroll", "scroll/people", "desk"] {
-            let p = root.join(dir);
+        Self::with_key_at(crate::notebook_location::Notebook::at(root), key)
+    }
+    pub(crate) fn with_key_at(location: crate::notebook_location::Notebook, key: &[u8]) -> Res<Self> {
+        let root = location.root.clone();
+        let private = location.private();
+        for p in [root.clone(), private.clone(), root.join("scroll"), root.join("scroll/people"), root.join("desk")] {
             fs::create_dir_all(&p).msg()?;
-            fs::set_permissions(p, fs::Permissions::from_mode(0o700)).msg()?
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).msg()?;
         }
         crate::local::vectors();
-        let conn = Connection::open(root.join(".beside/moments.db")).msg()?;
+        let conn = Connection::open(private.join("moments.db")).msg()?;
         conn.execute_batch(&format!("PRAGMA key=\"x'{}'\";", hex::encode(key)))
             .msg()?;
         let _: String = conn
@@ -131,8 +137,11 @@ impl Store {
         FOREIGN KEY(kind,chat) REFERENCES docs(kind,id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS docs_kind ON docs(kind);
     CREATE INDEX IF NOT EXISTS waiting_agent_log ON docs(kind) WHERE kind='log' AND json_extract(v,'$.status')='waiting';").msg()?;
+        if location.legacy {
+            conn.execute("UPDATE kv SET v=json_set(v,'$.runtime','Beside') WHERE k IN ('model','previousLocalModel') AND json_extract(v,'$.runtime')='Sumi'",[]).msg()?;
+        }
         Ok(Self {
-            root,
+            root, location,
             db: Mutex::new(conn),
             edit: Mutex::new(()),
             activity_edit: Mutex::new(()),

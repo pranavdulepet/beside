@@ -23,7 +23,7 @@ struct Binding {
 }
 
 pub fn notebook_lock(s: &Store) -> Res<fs::File> {
-    let lock = fs::File::open(s.root.join(".beside")).msg()?;
+    let lock = fs::File::open(s.private()).msg()?;
     lock.lock().msg()?;
     Ok(lock)
 }
@@ -43,7 +43,7 @@ fn server(s: &Store, exe: &Path, secret: &Path) -> Server {
 
 fn credential(s: &Store, spec: &Server) -> Res<PathBuf> {
     let path = PathBuf::from(spec.args.last().ok_or("Missing agent credential path.")?);
-    if path.parent() != Some(s.root.join(".beside").as_path())
+    if path.parent() != Some(s.private().as_path())
         || !path
             .file_name()
             .and_then(|n| n.to_str())
@@ -210,7 +210,7 @@ fn get_binding(s: &Store, agent: &Value, userhome: &Path, exe: &Path) -> Res<Bin
         server: server(
             s,
             exe,
-            &s.root.join(".beside").join(format!("agent-{id}.token")),
+            &s.private().join(format!("agent-{id}.token")),
         ),
         previous: None,
     })
@@ -238,7 +238,7 @@ fn install(s: &Store, agent: &mut Value, mut link: Binding, mut file: ConfigFile
     s.put("agent", agent)?;
     let secret = credential(s, &link.server)?;
     let token = match contents(&secret)? {
-        Some(t) if agent["tokenHash"] == seal::token_hash(&t) => t,
+        Some(t) if seal::token_matches(&agent["tokenHash"],&t) => t,
         _ => {
             let t = id() + &id();
             atomic(&secret, t.as_bytes())?;
@@ -281,7 +281,7 @@ pub fn connect(s: &Store, name: &str, userhome: &Path, exe: &Path) -> Res<Value>
         let unchanged =
             link.config == config && file.data.entry(&link.slot) == Some(Some(previous.clone()));
         let good_token =
-            !fresh && contents(&old_path)?.is_some_and(|t| a["tokenHash"] == seal::token_hash(&t));
+            !fresh && contents(&old_path)?.is_some_and(|t| seal::token_matches(&a["tokenHash"],&t));
         if unchanged
             && good_token
             && previous.command == exe.to_string_lossy()
@@ -293,8 +293,7 @@ pub fn connect(s: &Store, name: &str, userhome: &Path, exe: &Path) -> Res<Value>
         let path = if unchanged && good_token {
             old_path
         } else {
-            s.root
-                .join(".beside")
+            s.private()
                 .join(format!("agent-{key}-{}.token", id()))
         };
         link.previous = (!fresh).then_some(previous);

@@ -2,8 +2,13 @@
 # Keep the development signing identity on this Mac across updates.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-built=${1:-src-tauri/target/release/bundle/macos/Beside.app}
+built=${1:-${CARGO_TARGET_DIR:-src-tauri/target}/release/bundle/macos/Beside.app}
 target="$HOME/Applications/Beside.app"
+installed="$target"
+legacy="$HOME/Applications/Sumi.app"
+if [[ ! -e "$target" && -d "$legacy" && ! -L "$legacy" ]]; then
+  installed="$legacy"
+fi
 test -x "$built/Contents/MacOS/beside"
 identity=${BESIDE_LOCAL_SIGN_IDENTITY:-}
 if [[ -z "$identity" ]]; then
@@ -22,16 +27,20 @@ mkdir -p "$cache"
 stage=$(mktemp -d "$cache/signed-update-XXXXXXXX")
 new="$stage/Beside.app"
 ditto --norsrc --noextattr "$built" "$new"
+ln -sfn beside "$new/Contents/MacOS/sumi"
 for item in "$new/Contents/Resources/runtime/"*.dylib "$new/Contents/Resources/runtime/llama-server" "$new/Contents/Resources/runtime/beside-confidential"; do
   codesign --force --sign "$identity" --timestamp=none --options runtime "$item"
 done
 codesign --force --sign "$identity" --timestamp=none --options runtime --entitlements src-tauri/entitlements.plist "$new"
 codesign --verify --deep --strict "$new"
-if [[ -d "$target" ]]; then
-  oldmeta=$(codesign -dv --verbose=3 "$target" 2>&1)
+if [[ -d "$installed" ]]; then
+  oldmeta=$(codesign -dv --verbose=3 "$installed" 2>&1)
   if ! grep -q '^Signature=adhoc$' <<<"$oldmeta"; then
-    requirement=$(codesign -d -r- "$target" 2>&1 | sed -n 's/^designated => //p')
+    requirement=$(codesign -d -r- "$installed" 2>&1 | sed -n 's/^designated => //p')
     [[ -n "$requirement" ]]
+    if grep -qx 'Identifier=studio.sumi.notebook' <<<"$oldmeta"; then
+      requirement=${requirement/identifier \"studio.sumi.notebook\"/identifier \"studio.beside.notebook\"}
+    fi
     codesign --verify -R="$requirement" "$new"
   fi
 fi
@@ -43,11 +52,11 @@ for _ in 0..<100 {
     if apps.allSatisfy({$0.isTerminated}) { exit(0) }
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
 }
-exit(1)' "$target"
-python3 - "$new" "$target" <<'PY'
+exit(1)' "$installed"
+python3 - "$new" "$installed" "$target" <<'PY'
 from pathlib import Path
 import ctypes, os, sys
-new, target = map(Path, sys.argv[1:])
+new, target, branded = map(Path, sys.argv[1:])
 if target.exists():
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.renamex_np(os.fsencode(new), os.fsencode(target), 2):
@@ -55,6 +64,14 @@ if target.exists():
     new.rename(new.parent / "previous.bundle")
 else:
     new.rename(target)
+if target != branded:
+    target.rename(branded)
+    try:
+        # Existing agent configurations may refer to the former executable path.
+        target.symlink_to(branded.name)
+    except OSError:
+        branded.rename(target)
+        raise
 PY
 open "$target"
 echo "Installed $target"

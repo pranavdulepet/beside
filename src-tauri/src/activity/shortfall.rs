@@ -177,12 +177,8 @@ pub(super) fn from_saved_recipe(
     let mut notes = named_notes(s, question, &settings)?;
     if notes.is_empty() {
         notes = search_excluding(s, &query, &prior, "", "", question, (true, false))?;
-        notes.retain(|v| {
-            v["title"]
-                .as_str()
-                .is_some_and(|t| t.starts_with("Notes · "))
-                && allowed(&settings, v["source"].as_str().unwrap_or(""))
-        });
+        notes.retain(|v| v["kind"]=="note" || (v["title"].as_str().is_some_and(|t|t.starts_with("Notes · ")) &&
+            allowed(&settings,v["source"].as_str().unwrap_or(""))));
     }
     if notes.is_empty() && !lower.contains("note") {
         return Ok(None);

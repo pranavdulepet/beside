@@ -23,23 +23,11 @@ CREATE TABLE IF NOT EXISTS activity_support (
     event TEXT REFERENCES activity(id) ON DELETE CASCADE,
     PRIMARY KEY(habit, event)
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS activity_search USING fts5(
-    title, body, source, content='activity', content_rowid='rowid',
-    tokenize='porter unicode61'
-);
 CREATE VIRTUAL TABLE IF NOT EXISTS activity_vectors USING vec0(
     event_id TEXT PRIMARY KEY, space TEXT PARTITION KEY, feature float[192]
 );
 CREATE TRIGGER IF NOT EXISTS activity_unembed AFTER DELETE ON activity BEGIN
     DELETE FROM activity_vectors WHERE event_id=OLD.id;
-END;
-CREATE TRIGGER IF NOT EXISTS activity_index AFTER INSERT ON activity BEGIN
-    INSERT INTO activity_search(rowid,title,body,source)
-    VALUES(NEW.rowid,NEW.title,NEW.body,NEW.source);
-END;
-CREATE TRIGGER IF NOT EXISTS activity_unindex AFTER DELETE ON activity BEGIN
-    INSERT INTO activity_search(activity_search,rowid,title,body,source)
-    VALUES('delete',OLD.rowid,OLD.title,OLD.body,OLD.source);
 END;
 CREATE TRIGGER IF NOT EXISTS activity_remove_learning BEFORE DELETE ON activity BEGIN
     DELETE FROM activity_habits WHERE id IN (
@@ -54,16 +42,14 @@ CREATE TRIGGER IF NOT EXISTS activity_dirty_delete AFTER DELETE ON activity BEGI
     INSERT OR IGNORE INTO activity_dirty VALUES(date(OLD.stamp,'unixepoch'));
 END;
 
-CREATE TRIGGER IF NOT EXISTS activity_forget_chats AFTER DELETE ON activity BEGIN
-    DELETE FROM docs WHERE kind='floatingChat' AND EXISTS (
-        SELECT 1 FROM json_each(docs.v,'$.turns') AS turn, json_each(turn.value,'$.sources') AS source
-        WHERE source.type='object' AND json_extract(source.value,'$.id')=OLD.id
-    );
-END;
+-- Earlier versions deleted the entire conversation from this trigger.
+-- Screen deletion and selective chat reconciliation now share a transaction in Rust.
+DROP TRIGGER IF EXISTS activity_forget_chats;
 
-CREATE VIRTUAL TABLE IF NOT EXISTS imported_passages USING fts5(
-    id UNINDEXED, title, body, kind UNINDEXED, tokenize='porter unicode61'
+CREATE TABLE IF NOT EXISTS imported_passages (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, kind TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS imported_by_kind ON imported_passages(kind);
 
 CREATE TABLE IF NOT EXISTS prepared_baggage (
     booking TEXT PRIMARY KEY REFERENCES activity(id) ON DELETE CASCADE,
@@ -79,3 +65,25 @@ CREATE TABLE IF NOT EXISTS proactive_feedback (
     app TEXT NOT NULL, kind TEXT NOT NULL, balance INTEGER NOT NULL, updated INTEGER NOT NULL,
     PRIMARY KEY(app,kind)
 );
+
+
+CREATE VIEW IF NOT EXISTS retrieval_passages AS
+    SELECT rowid AS search_rowid,id,source,title,body,stamp FROM activity
+    UNION ALL SELECT -rowid,id,'import-' || kind,title,body,NULL FROM imported_passages;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS passage_search USING fts5(
+    title,body,content='retrieval_passages',content_rowid='search_rowid',tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS passage_screen_add AFTER INSERT ON activity BEGIN
+    INSERT INTO passage_search(rowid,title,body) VALUES(NEW.rowid,NEW.title,NEW.body);
+END;
+CREATE TRIGGER IF NOT EXISTS passage_screen_remove AFTER DELETE ON activity BEGIN
+    INSERT INTO passage_search(passage_search,rowid,title,body) VALUES('delete',OLD.rowid,OLD.title,OLD.body);
+END;
+CREATE TRIGGER IF NOT EXISTS passage_import_add AFTER INSERT ON imported_passages BEGIN
+    INSERT INTO passage_search(rowid,title,body) VALUES(-NEW.rowid,NEW.title,NEW.body);
+END;
+CREATE TRIGGER IF NOT EXISTS passage_import_remove AFTER DELETE ON imported_passages BEGIN
+    INSERT INTO passage_search(passage_search,rowid,title,body) VALUES('delete',-OLD.rowid,OLD.title,OLD.body);
+    DELETE FROM activity_vectors WHERE event_id=OLD.id;
+END;

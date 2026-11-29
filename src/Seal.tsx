@@ -307,6 +307,13 @@ export function Seal({
                 </small>
               </summary>
               <p>{v.human || v.shared?.answer || v.shared?.guess}</p>
+              {v.shared?.references?.length > 0 && <details>
+                <summary>{v.shared.references.length} shared {v.shared.references.length === 1 ? 'item' : 'items'}</summary>
+                <ul>{v.shared.references.map((ref: Row) => <li key={ref.kind + ref.id}>
+                  {data.entries?.find((e: Row) => e.id === ref.id)?.text || data.notes?.find((e: Row) => e.id === ref.id)?.text ||
+                    (ref.section ? ref.section + ' · ' : '') + 'earlier item'}
+                </li>)}</ul>
+              </details>}
               {v.shared?.entries?.map((e: Row) => (
                 <p key={e.id}>{e.text}</p>
               ))}

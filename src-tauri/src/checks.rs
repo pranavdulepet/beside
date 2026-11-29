@@ -1625,7 +1625,7 @@ fn interrupted_install_and_legacy_agent_keep_their_permissions() {
     let key = &store::hash("Codex")[..32];
     let path = tmp.path().join(".codex/config.toml");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let secret = s.root.join(".beside").join(format!("agent-{key}.token"));
+    let secret = s.private().join(format!("agent-{key}.token"));
     let token = store::id();
     fs::write(&secret, &token).unwrap();
     let mut legacy = json!({"id":key,"name":"Codex","permission":"Ask","sections":["words"],"threshold":0.98,"tokenHash":seal::token_hash(&token)});
@@ -1855,4 +1855,66 @@ fn local_model_distinguishes_a_contradiction_from_an_unrelated_miss() {
     assert!(s.doc("prediction", "2").unwrap()["ruleCheck"]["id"].is_null());
     // Covered items should take no model calls when the scheduler returns.
     assert!(!mirror::inspect_while(&s, &Value::Null, || true).unwrap());
+}
+
+#[test]
+fn upgrade_opens_the_existing_encrypted_notebook_and_both_libraries_remain_selectable() {
+    use crate::notebook_location::{self,Notebook};
+    let dir = tempfile::tempdir().unwrap();
+    let previous = dir.path().join("Sumi");
+    let legacy = Notebook {root:previous.clone(),legacy:true};
+    let old = Store::with_key_at(legacy.clone(), &[21;32]).unwrap();
+    old.set("model",&json!({"name":"Local","runtime":"Sumi","private":legacy.private()})).unwrap();
+    old.set("continuity",&json!("earlier chapters")).unwrap();
+    crate::scroll::init(&old).unwrap();
+    std::fs::write(previous.join("scroll/writing.md"),"# Writing\n\n## Closings\nLeave the ending open.\n<!-- sumi {\"id\":\"old-ink\",\"section\":\"writing\"} -->\n").unwrap();
+    // Layout and index schema from the previous binary. Prepare only a disposable database.
+    old.db.lock().unwrap().execute_batch("CREATE VIRTUAL TABLE imported_passages USING fts5(id UNINDEXED,title,body,kind UNINDEXED);
+        INSERT INTO imported_passages VALUES ('apple-note:earlier','Repair rota','The enamel tokens are in drawer 8.','note')").unwrap();
+    drop(old);
+    assert!(notebook_location::default(dir.path()).legacy);
+    let book=Store::with_key(previous.clone(), &[21;32]).unwrap();
+    assert!(book.location.legacy);
+    crate::activity::init(&book).unwrap();
+    assert_eq!(book.get("model").unwrap()["runtime"],"Beside");
+    assert_eq!(book.get("continuity").unwrap(),"earlier chapters");
+    assert_eq!(crate::scroll::approved(&book).unwrap()[0]["id"],"old-ink");
+    assert_eq!(crate::activity::search_for_agent(&book,"enamel tokens").unwrap()[0]["id"],"apple-note:earlier");
+    assert!(!previous.join(".beside/moments.db").exists());
+    let current=Store::with_key(dir.path().join("Beside"), &[31;32]).unwrap();
+    current.set("continuity",&json!("recent chapters")).unwrap();
+    let alternatives=notebook_location::alternatives(dir.path(),&current.location);
+    assert_eq!(alternatives.len(),1);
+    notebook_location::select(dir.path(),alternatives[0]["id"].as_str().unwrap()).unwrap();
+    let reopened=Store::with_key_at(notebook_location::default(dir.path()), &[21;32]).unwrap();
+    assert_eq!(reopened.get("continuity").unwrap(),"earlier chapters");
+    assert!(notebook_location::select(dir.path(),"unknown").is_err());
+    assert_eq!(current.get("continuity").unwrap(),"recent chapters");
+}
+
+#[test]
+fn shared_retrieval_respects_source_access_and_finds_an_undated_fact_for_a_future_task() {
+    let temp=tempfile::tempdir().unwrap();
+    let s=Store::with_key(temp.path().into(),&[91;32]).unwrap();
+    crate::activity::init(&s).unwrap();
+    s.set("activitySettings",&json!({"scope":"displays","enabled":true,"generation":"test"})).unwrap();
+    let notes=br#"[["new","Closing rota","Collect the ceramic tokens for the kiln room from the willow cabinet, tray 8."]]"#;
+    crate::activity::imported::import_notes(&s,&notes[..],&Value::Null).unwrap();
+    let note=crate::activity::search_for_agent(&s,"willow cabinet").unwrap()[0]["id"].clone();
+    let weak="The kiln will be cleaned next month.";
+    for i in 0..64 {
+        s.db.lock().unwrap().execute("INSERT INTO activity VALUES(?,'display','Studio',?,unixepoch(),?)",
+            rusqlite::params![format!("weak-{i}"),weak,i]).unwrap();
+    }
+    let q="Where are the ceramic tokens for the kiln room for today's workshop?";
+    assert_eq!(crate::activity::search_for_agent(&s,q).unwrap()[0]["id"],note);
+    assert!(crate::activity::recall_request(&s,q).unwrap());
+    s.set("activitySettings",&json!({"enabled":false,"scope":"on-demand"})).unwrap();
+    let rows=crate::activity::search_for_agent(&s,q).unwrap();
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0]["source"],"import-note");
+    assert!(rows[0]["stamp"].is_null());
+    assert!(crate::activity::search_for_agent(&s,"what did I see yesterday").unwrap().is_empty());
+    crate::activity::imported::remove(&s,"note").unwrap();
+    assert!(crate::activity::search_for_agent(&s,q).unwrap().is_empty());
 }

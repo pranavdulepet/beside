@@ -115,6 +115,7 @@ function cleanScreenText(body?: string, appName?: string): string[] {
 function Evidence({
   id,
   changed,
+  forgotten,
   onUse,
   onClose,
 }: {
@@ -122,6 +123,7 @@ function Evidence({
   onClose?: () => void;
   id: string;
   changed?: (message?: string) => void;
+  forgotten?: () => Promise<void>;
 }) {
   const [row, set] = useState<Row | null>(null),
     [loading, setLoading] = useState(true),
@@ -299,7 +301,7 @@ function Evidence({
                 onClick={() => {
                   setBusy('forget');
                   void call('activityForget', {scope: 'event', id})
-                    .then(() => changed('Capture removed.'))
+                    .then(() => forgotten ? forgotten() : changed('Capture removed.'))
                     .catch(e => {
                       fail(String(e));
                       setBusy('');
@@ -349,12 +351,12 @@ export function ActivityControls({
   compact = false,
   initialForget = false,
   changed,
-  importsChanged,
+  sourcesChanged,
 }: {
   compact?: boolean;
   initialForget?: boolean;
   changed?: () => void;
-  importsChanged?: () => Promise<void>;
+  sourcesChanged?: () => Promise<void>;
 }) {
   const [config, set] = useState<Row | null>(null),
     [site, write] = useState(''),
@@ -394,8 +396,8 @@ export function ActivityControls({
   async function run(op: string, args: Row, key = op, successMsg?: string) {
     if (writing.current) return false;
     writing.current = true;
-    const changesImports = ['refreshAppleNotes', 'importMailExport', 'removeAppleNotes', 'removeMailInbox'].includes(op);
-    if (!changesImports) changed?.();
+    const reconcilesChats = ['refreshAppleNotes', 'importMailExport', 'removeAppleNotes', 'removeMailInbox', 'activityForget'].includes(op);
+    if (!reconcilesChats) changed?.();
     ++revision.current;
     setPendingKey(key);
     fail('');
@@ -408,7 +410,7 @@ export function ActivityControls({
     }
     try {
       const result = await call(op, args);
-      if (changesImports && (op !== 'importMailExport' || result)) await importsChanged?.();
+      if (reconcilesChats && (op !== 'importMailExport' || result)) await sourcesChanged?.();
       const latest = await refresh();
       if (op === 'activityPermission') {
         const granted =
@@ -1300,6 +1302,7 @@ function compactTurnsForStorage(turns: Row[]): Row[] {
     question: t.question,
     answer: t.answer,
     sources: t.sources || [],
+    sourceInputs: t.sourceInputs,
     files: t.files || [],
     notes: t.notes || [],
     provider: t.provider,
@@ -2245,7 +2248,7 @@ export function ActivitySheet({
           </small>
         ))}
         {t.sources?.some((v: Row) => v.id === source) && (
-          <Evidence key={source} id={source} changed={invalidate} />
+          <Evidence key={source} id={source} changed={invalidate} forgotten={reloadAfterSourceChange} />
         )}
       </details>
     );
@@ -2607,7 +2610,7 @@ export function ActivitySheet({
             </section>
           ) : tab === 'sources' ? (
             <div className="card-stack">
-              <ActivityControls compact initialForget={forget} changed={invalidate} importsChanged={reloadAfterSourceChange} />
+              <ActivityControls compact initialForget={forget} changed={invalidate} sourcesChanged={reloadAfterSourceChange} />
               <Meeting
                 status={meeting}
                 calendarBriefs={capture?.proactive?.calendarBriefs === true}

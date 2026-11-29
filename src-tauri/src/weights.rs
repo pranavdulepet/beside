@@ -62,13 +62,13 @@ const TIERS: [Tier; 4] = [
 fn installed_copy(root: &Path, home: &Path, tier: &Tier) -> Option<PathBuf> {
     let home = home.canonicalize().ok()?;
     let current = root.canonicalize().ok()?;
-    let notebook = home.join("Beside");
-    if notebook != current {
-        let file = notebook.join(".beside/models").join(tier.file);
-        if file.canonicalize().ok().as_ref() == Some(&file)
-            && file.metadata().is_ok_and(|m| m.is_file() && m.len() == tier.size)
-        {
-            return Some(file);
+    for folder in ["Beside","Sumi"] {
+        let notebook=home.join(folder);
+        if notebook==current {continue;}
+        for namespace in [".beside",".sumi"] {
+            let file=notebook.join(namespace).join("models").join(tier.file);
+            if file.canonicalize().ok().as_ref()==Some(&file)
+                && file.metadata().is_ok_and(|m| m.is_file() && m.len()==tier.size) { return Some(file); }
         }
     }
     None
@@ -246,7 +246,7 @@ impl Download<'_> {
 }
 fn spec<'a>(s: &Store, t: &Tier, url: &'a str) -> Download<'a> {
     Download {
-        dest: s.root.join(".beside/models").join(t.file),
+        dest: s.private().join("models").join(t.file),
         url,
         size: t.size,
         sha: t.sha,

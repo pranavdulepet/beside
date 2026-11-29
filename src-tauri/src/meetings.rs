@@ -24,7 +24,7 @@ fn decoded(ptr: *mut c_char) -> Res<Value> {
     }
 }
 fn directory(s: &Store) -> PathBuf {
-    s.root.join(".beside/meetings")
+    s.private().join("meetings")
 }
 
 pub fn control(s: &Store, op: &str, mic: bool) -> Res<Value> {

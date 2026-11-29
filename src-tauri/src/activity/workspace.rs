@@ -23,6 +23,7 @@ pub fn clear() {
 }
 
 pub fn refresh(s: &Store, slot: usize) -> bool {
+    if synthetic_screen() { return false; }
     let Ok(c) = config(s) else {
         clear();
         return false;

@@ -256,12 +256,61 @@ pub(super) fn reconcile(
     chat: &mut Value,
     snapshot: Option<Snapshot<'_>>,
 ) -> Res<()> {
+    reconcile_sources(db, chat, snapshot, &HashMap::new())
+}
+
+fn reconcile_sources(
+    db: &Connection, chat: &mut Value, snapshot: Option<Snapshot<'_>>,
+    removed: &HashMap<String, String>,
+) -> Res<()> {
     let Some(turns) = chat["turns"].as_array_mut() else {
         return Ok(());
     };
     let mut earlier: HashSet<String> = HashSet::new();
     for turn in turns {
+        // Uncited model inputs use the same deletion policy as visible receipts.
+        // They only carry IDs and must never become visible citations.
+        let inputs = turn.as_object_mut().and_then(|t| t.remove("sourceInputs"));
+        if let Some(ids) = inputs.as_ref().and_then(Value::as_array).filter(|ids| !ids.is_empty()) {
+            if !turn["sources"].is_array() { turn["sources"] = json!([]); }
+            if let Some(rows) = turn["sources"].as_array_mut() {
+                rows.extend(ids.iter().filter_map(Value::as_str).map(|id| json!({"id":id,"inputOnly":true})));
+            }
+        }
         let mut lost = clean_turn(db, turn, snapshot)?;
+        let missing: Vec<_> = turn["sources"].as_array().into_iter().flatten()
+            .filter_map(source_id).filter(|id| removed.contains_key(*id)).map(str::to_owned).collect();
+        if !missing.is_empty() {
+            // A model can paraphrase evidence. Retire its dependent answer and
+            // pointers as well as the quote, while keeping the person's own question.
+            for id in &missing {
+                lost.extend(removed[id].lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned));
+            }
+            let original = turn["answer"].as_str().unwrap_or("").trim();
+            let mut surviving = Vec::new();
+            let mut supported = Vec::new();
+            for row in turn["sources"].as_array().into_iter().flatten() {
+                let Some(id) = source_id(row).filter(|id| !removed.contains_key(*id)) else {continue;};
+                let body:Option<String> = db.query_row("SELECT body FROM retrieval_passages WHERE id=?",[id],|r|r.get(0)).optional().msg()?;
+                let Some(body) = body else {continue;};
+                let exact = if !original.is_empty() && body.contains(original) { Some(original) }
+                    else { body.lines().map(str::trim).find(|line|line.split_whitespace().count()>=3 && original.contains(line)) };
+                if let Some(line) = exact {
+                    if !supported.contains(&line.to_owned()) { supported.push(line.to_owned()); }
+                    let mut source=row.clone();
+                    source["quote"]=json!(line);
+                    surviving.push(source);
+                }
+            }
+            for field in ["answer", "quote", "supportingLine", "pointLine"] {
+                if let Some(text) = turn[field].as_str().filter(|t| !t.is_empty()) { lost.insert(text.to_owned()); }
+            }
+            let mut kept=json!({"question":turn["question"],"answer": if supported.is_empty() { "Source passage removed.".to_string() } else {supported.join("\n")},"sources":surviving});
+            for field in ["id","epoch","at","createdAt"] {
+                if let Some(value)=turn.get(field) {kept[field]=value.clone();}
+            }
+            *turn=kept;
+        }
         // Follow-ups can repeat a quotation without citing the source again.
         // Leave independently sourced quotes and the user's own words intact.
         let independent = ["sources", "files", "webSources"]
@@ -316,6 +365,11 @@ pub(super) fn reconcile(
             redact_answer(turn, &lost);
         }
         earlier.extend(next);
+        if let Some(rows) = turn.get_mut("sources").and_then(Value::as_array_mut) {
+            let inputs: Vec<_> = rows.iter().filter(|r| r["inputOnly"] == true).filter_map(source_id).map(str::to_owned).collect();
+            rows.retain(|r| r["inputOnly"] != true);
+            if !inputs.is_empty() { turn["sourceInputs"] = json!(inputs); }
+        }
     }
     Ok(())
 }
@@ -324,6 +378,7 @@ fn update_chats(
     tx: &Transaction<'_>,
     snapshot: Option<Snapshot<'_>>,
     epochs: Option<(&Value, &Value)>,
+    removed: &HashMap<String, String>,
 ) -> Res<()> {
     // Other current chats also need the new epoch to keep their follow-ups usable.
     let ids = tx.prepare("SELECT id FROM docs WHERE kind=?1 AND (?2 OR instr(v,'apple-note:') OR instr(v,'apple-mail:') OR instr(v,'\"quoteTitle\"'))")
@@ -337,7 +392,10 @@ fn update_chats(
             )
             .msg()?;
         let mut chat: Value = serde_json::from_str(&raw).msg()?;
-        reconcile(tx, &mut chat, snapshot)?;
+        reconcile_sources(tx, &mut chat, snapshot, removed)?;
+        if chat.to_string() != raw {
+            tx.execute("DELETE FROM floating_context WHERE chat=?", [&id]).msg()?;
+        }
         if let Some((old, next)) = epochs.filter(|(old, _)| &chat["epoch"] == *old) {
             chat["epoch"] = next.clone();
             for turn in chat["turns"].as_array_mut().into_iter().flatten() {
@@ -365,7 +423,7 @@ pub(crate) fn replace_snapshot(
     old_epoch: &Value,
     new_epoch: &Value,
 ) -> Res<()> {
-    update_chats(tx, Some((kind, next)), Some((old_epoch, new_epoch)))
+    update_chats(tx, Some((kind, next)), Some((old_epoch, new_epoch)), &HashMap::new())
 }
 
 pub(crate) fn upgrade(s: &Store) -> Res<()> {
@@ -379,7 +437,28 @@ pub(crate) fn upgrade(s: &Store) -> Res<()> {
         .msg()?
         != 0
     {
-        update_chats(&tx, None, None)?;
+        update_chats(&tx, None, None, &HashMap::new())?;
     }
     tx.commit().msg()
+}
+
+pub(crate) fn screens_changed(tx: &Transaction<'_>, removed: &HashMap<String,String>) -> Res<()> {
+    let old = Store::get_from(tx, "activityEpoch")?;
+    let new = json!(id());
+    update_chats(tx, None, Some((&old, &new)), removed)?;
+    tx.execute("INSERT OR REPLACE INTO kv VALUES ('activityEpoch',?1),('lastImportEpoch',?1),('previousImportEpoch',?2)",
+        params![new.to_string(),old.to_string()]).msg()?;
+    Ok(())
+}
+
+pub(super) fn reconcile_transient(db: &Connection, chat: &mut Value) -> Res<()> {
+    let mut missing = HashMap::new();
+    for source in chat["turns"].as_array().into_iter().flatten()
+        .flat_map(|t| ["sources","sourceInputs"].iter().flat_map(move |key|t[key].as_array().into_iter().flatten())).filter_map(source_id) {
+        if ident(source).is_ok() && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM activity WHERE id=?)", [source], |r|r.get::<_,bool>(0)).msg()? {
+            missing.insert(source.to_owned(),String::new());
+        }
+    }
+    reconcile_sources(db, chat, None, &missing)
 }

@@ -10,7 +10,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 const MAX_ACTIVE: usize = 16;
 const BATCH: usize = 6;
-const RECENT: usize = 8;
+pub(crate) const RECENT: usize = 8;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Reference {

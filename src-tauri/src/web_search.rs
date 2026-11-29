@@ -1,5 +1,5 @@
 mod fallback;
-use crate::{local, plan, sources, store::*};
+use crate::{local, plan, store::*};
 use chrono::{Datelike, Days, NaiveDate};
 use serde_json::{json, Value};
 use std::{collections::HashSet, io::Read, time::Duration};
@@ -180,7 +180,7 @@ pub fn prepare(
             .collect::<Vec<_>>()
             .join(" ")
     };
-    if query.len() > 360 || local::sensitive(&query) || sources::audit(&query).is_none() {
+    if crate::agent_loop::sanitize_web_query(&query).is_none() {
         return Some(json!({"status":"private"}));
     }
     Some(json!({"status":"ready","query":query,"outing":is_outing,"dates":dates,"city":city_name}))
@@ -203,6 +203,17 @@ pub fn public_url(raw: &str) -> bool {
         // Public source links are publisher domain names. Numeric IPs are unnecessary here.
         _ => false,
     }
+}
+fn fetch_url(raw:&str) -> Option<String> {
+    if !public_url(raw) { return None; }
+    let mut url=url::Url::parse(raw).ok()?;
+    if url.query_pairs().any(|(key,value)| {
+        let key=key.to_lowercase();
+        ["token","signature","password","credential","session","apikey","api_key","auth","email"].iter().any(|word|key.contains(word))
+            || (!value.is_empty() && crate::sources::audit(&value).as_deref()!=Some(value.as_ref()))
+    }) {return None;}
+    url.set_fragment(None);
+    Some(url.into())
 }
 fn blocks(raw: &str) -> Res<Vec<String>> {
     let mut blocks = Vec::new();
@@ -329,9 +340,7 @@ pub(crate) fn search(query: &str, outing: bool) -> Res<Vec<Value>> {
 /// Fetch readable text for one validated public URL via Exa's page fetcher.
 pub(crate) fn fetch_page(url: &str) -> Res<String> {
     let url = url.trim();
-    if !public_url(url) {
-        return Err("Only public HTTPS/HTTP pages can be fetched.".into());
-    }
+    let url=fetch_url(url).ok_or("Choose a public source without private link parameters.")?;
     let raw = request("web_fetch_exa", json!({"urls": [url], "maxCharacters": 5000}))?;
     let mut collected = String::new();
     for block in blocks(&raw)? {
@@ -349,6 +358,8 @@ pub(crate) fn fetch_page(url: &str) -> Res<String> {
 }
 
 fn search_using(query:&str, outing:bool, exa:impl FnOnce(&str,Value)->Res<String>, alternative:impl FnOnce(&str,usize)->Res<Vec<Value>>)->Res<Vec<Value>>{
+    let checked = crate::agent_loop::sanitize_web_query(query).ok_or("These search terms include private details. Use a public topic.")?;
+    let query = checked.as_str();
     let primary = exa(
         "web_search_exa",
         json!({"query":query,"numResults":if outing{8}else{5},"objective":format!(
@@ -960,7 +971,7 @@ fn research_with(query:&str,outing:bool,city:Option<&str>,search:impl FnOnce(&st
     }
     let urls: Vec<_> = pages
         .iter()
-        .filter_map(|p| p["url"].as_str())
+        .filter_map(|p| p["url"].as_str().and_then(fetch_url))
         .take(if outing { 8 } else { 4 })
         .collect();
     if urls.is_empty() {
@@ -1126,7 +1137,7 @@ pub(crate) fn dictated_query(q: &str) -> Option<&str> {
             )
         })
         || local::sensitive(terms)
-        || sources::audit(terms).is_none()
+        || crate::agent_loop::sanitize_web_query(terms).is_none()
     {
         return None;
     }
@@ -1306,5 +1317,25 @@ mod floating_policy_tests {
         ] {
             assert!(!super::public_typed_lookup(q));
         }
+    }
+}
+
+#[cfg(test)]
+mod outbound_tests {
+    use super::*;
+    #[test]
+    fn primary_and_fallback_receive_only_validated_public_terms() {
+        use std::cell::RefCell;
+        let calls=RefCell::new(Vec::new());
+        let run=|query| search_using(query,false,|_,payload|{
+            calls.borrow_mut().push(payload["query"].as_str().unwrap().to_owned());
+            Err("test provider unavailable".into())
+        },|terms,_|{calls.borrow_mut().push(terms.to_owned());Ok(vec![json!({"title":"Public source"})])});
+        for q in ["meet Morgan Testperson for the workshop","contact member@example.org about the workshop","the schedule on /Users/tester/desk"] {
+            assert!(run(q).is_err());
+        }
+        assert!(calls.borrow().is_empty());
+        assert!(run("pottery workshop opening hours").is_ok());
+        assert_eq!(*calls.borrow(),["pottery workshop opening hours","pottery workshop opening hours"]);
     }
 }

@@ -37,6 +37,7 @@ mod seed;
 mod selection;
 mod sources;
 mod store;
+mod notebook_location;
 mod transport;
 mod web_search;
 mod weights;
@@ -60,6 +61,11 @@ async fn notebook(
     args: serde_json::Value,
 ) -> Res<serde_json::Value> {
     let s = store.inner().clone();
+    if operation == "switchNotebook" {
+        if window.label() != "main" { return Err("Open Notebook Settings to switch notebooks.".into()); }
+        notebook_location::select(&sources::home(),args["id"].as_str().unwrap_or(""))?;
+        window.app_handle().restart();
+    }
     if operation == "importMailExport" {
         let chosen = rfd::AsyncFileDialog::new().set_parent(&window)
             .set_title("Choose a Mail export folder").pick_folder().await;
@@ -353,27 +359,33 @@ fn run() -> Res<()> {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
-    let root = param("--notebook")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| sources::home().join("Beside"));
+    let explicit = param("--notebook").map(std::path::PathBuf::from);
+    let mut location = explicit.map(notebook_location::Notebook::at)
+        .unwrap_or_else(|| notebook_location::default(&sources::home()));
+    if args.iter().any(|x| x == "--mcp") && param("--credential").is_some_and(|path|
+        std::path::Path::new(&path).parent() == Some(location.root.join(".sumi").as_path())) {
+        location.legacy = true;
+        if !location.exists() { return Err("The earlier notebook is no longer available.".into()); }
+    }
+    let root = location.root.clone();
     if let Some(path) = param("--import-mail-export") {
-        if !root.join(".beside/moments.db").is_file() { return Err("Open your notebook first.".into()); }
-        let s = Store::open(root)?;
+        if !location.exists() { return Err("Open your notebook first.".into()); }
+        let s = Store::open_location(location)?;
         println!("{}", activity::mail_archive::import(&s, std::path::Path::new(&path))?);
         return Ok(());
     }
     if let Some(topic) = param("--review-suggestion") {
-        if !root.join(".beside/moments.db").is_file() { return Err("Open your notebook first.".into()); }
-        let s = Store::open(root)?;
+        if !location.exists() { return Err("Open your notebook first.".into()); }
+        let s = Store::open_location(location)?;
         let through = param("--before").map(|v| v.parse::<i64>()).transpose().msg()?.unwrap_or_else(|| chrono::Utc::now().timestamp());
         println!("{}", proactive::review_saved(&s, &topic, through)?);
         return Ok(());
     }
     if args.iter().any(|x| x == "--screen-memory-status") {
-        if !root.join(".beside/moments.db").is_file() {
+        if !location.exists() {
             return Err("Open your notebook first.".into());
         }
-        let s = Store::open(root)?;
+        let s = Store::open_location(location)?;
         let settings = activity::settings(&s)?;
         println!(
             "{}",
@@ -388,10 +400,10 @@ fn run() -> Res<()> {
     if args.iter().any(|x| x == "--mcp") {
         let f = param("--credential").ok_or("Missing agent credential.")?;
         let token = std::fs::read_to_string(f).msg()?;
-        if transport::relay(&root, token.trim())? {
+        if transport::relay(&location.private(), token.trim())? {
             return Ok(());
         }
-        return seal::serve(&Store::open(root)?, token.trim());
+        return seal::serve(&Store::open_location(location)?, token.trim());
     }
     #[cfg(debug_assertions)]
     if args.iter().any(|x| x == "--fixture-rpc") {
@@ -402,8 +414,8 @@ fn run() -> Res<()> {
     let request_screen = args.iter().any(|arg| arg == "--request-screen-access");
     let recall_on_open = args.iter().any(|arg| arg == "--recall-screen");
     let notebook_first = args.iter().any(|arg| arg == "--desk");
-    notebook_data::finish_removal(&root)?;
-    let s = Arc::new(Store::open(root)?);
+    notebook_data::finish_removal(&location)?;
+    let s = Arc::new(Store::open_location(location)?);
     app::setup(&s)?;
     tauri::Builder::default()
         .manage(s.clone())
@@ -844,7 +856,12 @@ fn fixture_rpc(root: std::path::PathBuf, agents: bool) -> Res<()> {
         if op == "state" {
             arrival.check(&s, &downloads)?;
         }
-        let result = if op == "fixtureActivity" {
+        let result = if op == "fixtureRetrieval" {
+            activity::search_for_agent(&s,req["args"]["query"].as_str().unwrap_or("")).map(|hits|
+                serde_json::json!(hits.iter().map(|row| &row["id"]).collect::<Vec<_>>()))
+        } else if op == "fixtureIndexPassages" {
+            activity::index_for_evaluation(&s)
+        } else if op == "fixtureActivity" {
             let config = activity::settings(&s)?;
             let mut row = req["args"].clone();
             if let Some(input) = row["fixtureImage"].as_str() {

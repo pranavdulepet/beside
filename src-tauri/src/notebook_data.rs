@@ -81,13 +81,17 @@ pub fn export(s: &Store, dest: &Path) -> Res<()> {
     result
 }
 
+fn has_two_stores(root: &Path) -> bool {
+    root.join(".beside/moments.db").is_file() && root.join(".sumi/moments.db").is_file()
+}
 pub fn request_removal(s: &Store, a: &Value) -> Res<()> {
     if a["confirm"] != "Move notebook to Trash" {
         return Err("Type the confirmation exactly as shown.".into());
     }
     let _lifecycle = s.lifecycle.write().unwrap();
     let _guard = s.edit.lock().unwrap();
-    if !s.root.join(".beside/owned-history").is_file() {
+    if has_two_stores(&s.root) { return Err("Two notebooks share this folder. Export the one you want to keep before removing files in Finder.".into()); }
+    if !s.private().join("owned-history").is_file() {
         return Err(
             "This folder also belongs to another repository. Choose the notebook files in Finder."
                 .into(),
@@ -105,16 +109,17 @@ pub fn request_removal(s: &Store, a: &Value) -> Res<()> {
         );
     }
     atomic(
-        &s.root.join(".beside/trash-on-restart"),
+        &s.private().join("trash-on-restart"),
         b"Move notebook to Trash",
     )
 }
-pub fn finish_removal(root: &Path) -> Res<()> {
-    let flag = root.join(".beside/trash-on-restart");
+pub fn finish_removal(location: &crate::notebook_location::Notebook) -> Res<()> {
+    let root = &location.root;
+    let flag = location.private().join("trash-on-restart");
     if !flag.is_file() {
         return Ok(());
     }
-    if !root.join(".beside/owned-history").is_file()
+    if has_two_stores(root) || !location.private().join("owned-history").is_file()
         || fs::read(&flag).msg()? != b"Move notebook to Trash"
     {
         return Err("Unreadable notebook removal request.".into());
@@ -342,10 +347,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let s = Store::with_key(temp.path().join("book"), &[1; 32]).unwrap();
         crate::app::setup(&s).unwrap();
-        fs::write(s.root.join(".beside/runtime.key"), "private material").unwrap();
+        fs::write(s.private().join("runtime.key"), "private material").unwrap();
         fs::write(s.root.join("desk/test.md"), "My pencil sketch").unwrap();
         std::os::unix::fs::symlink(
-            s.root.join(".beside/runtime.key"),
+            s.private().join("runtime.key"),
             s.root.join("desk/linked.md"),
         )
         .unwrap();
@@ -358,8 +363,8 @@ mod tests {
             .any(|f| f.contains("linked") || f.contains("runtime") || f.contains("key")));
         assert!(export(&s, &s.root.join("book.zip")).is_err());
         assert!(request_removal(&s, &json!({"confirm":"wrong"})).is_err());
-        assert!(!s.root.join(".beside/trash-on-restart").exists());
+        assert!(!s.private().join("trash-on-restart").exists());
         request_removal(&s, &json!({"confirm":"Move notebook to Trash"})).unwrap();
-        assert!(s.root.join(".beside/trash-on-restart").is_file());
+        assert!(s.private().join("trash-on-restart").is_file());
     }
 }

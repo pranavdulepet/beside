@@ -106,73 +106,24 @@ pub(crate) fn resolve_cloud_model(
     effort: ThinkingEffort,
 ) -> String {
     let trimmed = configured.trim();
-    let is_auto = trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto");
-    let standalone = turns.is_empty();
+    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+        return trimmed.to_owned();
+    }
+    let quick = turns.is_empty() && effort == ThinkingEffort::Fast;
     match provider_id {
         "ChatGPT" => {
-            let plan_model = s.get("model").unwrap_or_default();
-            if standalone && effort == ThinkingEffort::Fast {
-                if let Some(fast) = plan_model["fast"].as_str().filter(|v| !v.is_empty()) {
-                    return fast.to_owned();
-                }
-            }
-            if is_auto {
-                plan_model["name"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or("gpt-4.1-mini")
-                    .to_owned()
-            } else {
-                trimmed.to_owned()
-            }
+            let plan = s.get("model").unwrap_or_default();
+            let fast = plan["fast"].as_str().filter(|v| quick && !v.is_empty());
+            fast.or_else(|| plan["name"].as_str().filter(|v| !v.is_empty()))
+                .unwrap_or("gpt-4.1-mini").to_owned()
         }
-        "Anthropic" => {
-            if is_auto || trimmed == "claude-sonnet-4-5" {
-                if standalone && effort == ThinkingEffort::Fast {
-                    "claude-haiku-4-5".into()
-                } else {
-                    "claude-sonnet-4-5".into()
-                }
-            } else {
-                trimmed.to_owned()
-            }
-        }
-        "Gemini" => {
-            if is_auto || trimmed == "gemini-2.5-flash" {
-                if standalone && effort == ThinkingEffort::Deep {
-                    "gemini-2.5-pro".into()
-                } else {
-                    "gemini-2.5-flash".into()
-                }
-            } else {
-                trimmed.to_owned()
-            }
-        }
-        "OpenAI" => {
-            if is_auto || trimmed == "gpt-4.1-mini" {
-                if standalone && effort == ThinkingEffort::Fast {
-                    "gpt-4.1-mini".into()
-                } else {
-                    "gpt-4.1".into()
-                }
-            } else {
-                trimmed.to_owned()
-            }
-        }
-        "OpenCode" => {
-            if is_auto {
-                "claude-sonnet-4-5".into()
-            } else {
-                trimmed.to_owned()
-            }
-        }
-        "OpenRouter" => {
-            if is_auto {
-                "anthropic/claude-sonnet-4.5".into()
-            } else {
-                trimmed.to_owned()
-            }
-        }
+        "Anthropic" if quick => "claude-haiku-4-5".into(),
+        "Anthropic" | "OpenCode" => "claude-sonnet-4-5".into(),
+        "Gemini" if turns.is_empty() && effort == ThinkingEffort::Deep => "gemini-2.5-pro".into(),
+        "Gemini" => "gemini-2.5-flash".into(),
+        "OpenAI" if quick => "gpt-4.1-mini".into(),
+        "OpenAI" => "gpt-4.1".into(),
+        "OpenRouter" => "anthropic/claude-sonnet-4.5".into(),
         _ => trimmed.to_owned(),
     }
 }
@@ -450,6 +401,51 @@ pub fn configure(s: &Store, a: &Value) -> Res<Value> {
     status(s)
 }
 
+// Imported correspondence and notes, Messages, and user folders are local-only evidence.
+// Screen passages may be shared when their capture source is still allowed. Audit the
+// outgoing excerpt as well as the title, including when the tool transport uses strings.
+pub(crate) fn shareable_passage(cfg: &Value, row: &Value) -> bool {
+    let source = row["source"].as_str().unwrap_or("");
+    let title = row["title"].as_str().unwrap_or("");
+    let label = row["app"].as_str().or_else(||row["label"].as_str()).unwrap_or("");
+    activity::allowed(cfg,source) && source != "com.apple.MobileSMS" &&
+        ![title,label].iter().any(|s| s.to_lowercase().contains("messages")) &&
+        ["title","body","text","visible_text"].iter().filter_map(|key|row[key].as_str())
+            .all(|text| !crate::local::sensitive(text) && crate::sources::audit(text).is_some())
+}
+fn audit_passage(row: &mut Value) {
+    for key in ["title","body","text","visible_text"] {
+        if let Some(text) = row[key].as_str() { row[key] = json!(crate::sources::audit(text).unwrap_or_default()); }
+    }
+}
+pub(crate) fn cloud_passages(cfg: &Value, rows: &mut Vec<Value>) {
+    rows.retain(|row|shareable_passage(cfg,row));
+    for row in rows { audit_passage(row); }
+}
+fn cloud_tool_result(cfg:&Value, result:&mut Value) {
+    match result["tool"].as_str() {
+        Some("search_memory") => {
+            if let Some(rows)=result.get_mut("passages").and_then(Value::as_array_mut) {cloud_passages(cfg,rows);}
+            if let Some(fields)=result.as_object_mut() {fields.remove("query");}
+        }
+        Some("read_file") => { *result=json!({"tool":"read_file","status":"local_only"}); }
+        Some("search_web"|"fetch_webpage") => {}
+        _ => { *result=json!({"status":"unavailable"}); }
+    }
+}
+
+fn cloud_tool_turns(s:&Store, turns:&[NativeToolTurn]) -> Res<Vec<NativeToolTurn>> {
+    let cfg=activity::config(s)?;
+    let mut turns=turns.to_vec();
+    for turn in &mut turns {
+        for (_,_,raw) in &mut turn.results {
+            let mut result=serde_json::from_str(raw).unwrap_or(Value::Null);
+            cloud_tool_result(&cfg,&mut result);
+            *raw=result.to_string();
+        }
+    }
+    Ok(turns)
+}
 // Apply sharing policy at the last boundary, even if the provider was changed
 // while retrieval was running. Local conversation history can contain a private reply.
 fn cloud_input(s: &Store, input: &Value, provider: &str) -> Res<Value> {
@@ -464,31 +460,41 @@ fn cloud_input(s: &Store, input: &Value, provider: &str) -> Res<Value> {
             fields.insert("personal_profile".into(), json!(profile));
             fields.insert("remembered_notes".into(), json!(notes));
         }
-        for field in ["history", "recent_turns"] {
+        for field in ["history", "recent_turns", "this_conversation"] {
             if let Some(turns) = fields.get_mut(field).and_then(Value::as_array_mut) {
                 turns.retain(|turn| turn["sharedWith"] == provider);
             }
         }
+        let cfg = activity::config(s)?;
+        for key in ["observations","earlier_passages","saved_lists"] {
+            if let Some(rows) = fields.get_mut(key).and_then(Value::as_array_mut) { cloud_passages(&cfg, rows); }
+        }
+        if let Some(results)=fields.get_mut("tool_results").and_then(Value::as_array_mut) {
+            for result in results {cloud_tool_result(&cfg,result);}
+        }
+        fields.remove("earlier_outgoing_for_tone");
+        fields.remove("incoming_text");
+        fields.remove("files");
+        fields.remove("notes");
         fields.remove("open_windows_on_this_mac");
         fields.remove("working_context");
         fields.remove("procedural_lessons");
         fields.remove("personal_notes");
         fields.remove("previous_question");
-        if let Some(notes) = fields.get_mut("notes").and_then(Value::as_array_mut) {
-            notes.retain(|note| note["user_corrected"] != true);
-        }
+
     }
     Ok(shared)
 }
 
-struct CloudGrant {
+#[derive(Clone)]
+pub(crate) struct CloudGrant {
     settings: Value,
     epoch: Value,
     generation: Value,
     source_revision: Value,
 }
 impl CloudGrant {
-    fn capture(s: &Store) -> Res<Self> {
+    pub(crate) fn capture(s: &Store) -> Res<Self> {
         Ok(Self {
             settings: raw_settings(s)?,
             epoch: s.get("activityEpoch")?,
@@ -496,11 +502,9 @@ impl CloudGrant {
             source_revision: s.get("sourceRevision")?,
         })
     }
-    fn check(&self, s: &Store, provider: &str) -> Res<()> {
-        if self.settings["mode"] != "cloud"
-            || self.settings["provider"] != provider
-            || self.settings["cloudConsent"] != true
-            || raw_settings(s)? != self.settings
+    pub(crate) fn epoch(&self) -> &Value { &self.epoch }
+    pub(crate) fn unchanged(&self, s: &Store) -> Res<()> {
+        if raw_settings(s)? != self.settings
             || s.get("activityEpoch")? != self.epoch
             || activity::config(s)?["generation"] != self.generation
             || s.get("sourceRevision")? != self.source_revision
@@ -508,6 +512,14 @@ impl CloudGrant {
             return Err("Sharing changed while preparing this reply. Ask again.".into());
         }
         Ok(())
+    }
+    fn check(&self, s: &Store, provider: &str) -> Res<()> {
+        if self.settings["mode"] != "cloud" || self.settings["provider"] != provider
+            || self.settings["cloudConsent"] != true
+        {
+            return Err("Cloud sharing is off.".into());
+        }
+        self.unchanged(s)
     }
 }
 
@@ -518,7 +530,7 @@ pub fn infer(
     opts: &BrainOpts<'_>,
     sink: &mut dyn FnMut(&str),
 ) -> Res<(String, Value)> {
-    infer_for_window(s, system, input, opts, None, sink)
+    infer_for_window(s, system, input, opts, None, None, sink)
 }
 
 pub(crate) fn infer_for_window(
@@ -527,24 +539,13 @@ pub(crate) fn infer_for_window(
     input: &Value,
     opts: &BrainOpts<'_>,
     window: Option<&Value>,
-    sink: &mut dyn FnMut(&str),
-) -> Res<(String, Value)> {
-    infer_with_turns(s, system, &[], input, opts, window, sink)
-}
-
-pub(crate) fn infer_with_turns(
-    s: &Store,
-    system: &str,
-    extra_turns: &[ChatTurn],
-    input: &Value,
-    opts: &BrainOpts<'_>,
-    window: Option<&Value>,
+    run: Option<&CloudGrant>,
     sink: &mut dyn FnMut(&str),
 ) -> Res<(String, Value)> {
     let (outcome, meta) = infer_step_for_window(
         s,
         system,
-        extra_turns,
+        run,
         &[],
         input,
         opts,
@@ -561,7 +562,7 @@ pub(crate) fn infer_with_turns(
 pub(crate) fn infer_step_for_window(
     s: &Store,
     system: &str,
-    extra_turns: &[ChatTurn],
+    run: Option<&CloudGrant>,
     tool_turns: &[NativeToolTurn],
     input: &Value,
     opts: &BrainOpts<'_>,
@@ -572,6 +573,7 @@ pub(crate) fn infer_step_for_window(
     if turn_cancelled() {
         return Err("Cancelled.".into());
     }
+    if let Some(run) = run { run.unchanged(s)?; }
     let verify_window = || {
         if window.is_none_or(|snap| crate::overlay::usable(s, snap)) {
             Ok(())
@@ -585,9 +587,9 @@ pub(crate) fn infer_step_for_window(
         sink(message);
         return Ok((InferOutcome::Text(message.into()), json!({"usedImage": false})));
     }
-    let grant = opts
-        .allow_cloud
-        .then(|| CloudGrant::capture(s))
+    let private_window = window.is_some_and(|w| w["bundle"] == "com.apple.MobileSMS" || w["app"] == "Messages");
+    let grant = (opts.allow_cloud && !private_window)
+        .then(|| run.cloned().map(Ok).unwrap_or_else(|| CloudGrant::capture(s)))
         .transpose()?;
     let cloud = grant
         .as_ref()
@@ -612,8 +614,9 @@ pub(crate) fn infer_step_for_window(
         let grant = grant.as_ref().ok_or("Cloud sharing is off.")?;
         grant.check(s, provider_id)?;
         let shared = cloud_input(s, input, provider_id)?;
-        let (mut turns, current) = extract_turns(&shared);
-        turns.extend_from_slice(extra_turns);
+        let permitted_tool_turns=cloud_tool_turns(s,tool_turns)?;
+        let tool_turns=permitted_tool_turns.as_slice();
+        let (turns, current) = extract_turns(&shared);
         let mut selected = opts.clone();
         if provider_id == "Tinfoil" {
             selected.image_base64 = None;
@@ -756,8 +759,7 @@ pub(crate) fn infer_step_for_window(
                 if opts.direct_reply {
                     model["directReply"] = json!(true);
                 }
-                let (mut local_turns, local_current) = extract_turns(input);
-                local_turns.extend_from_slice(extra_turns);
+                let (local_turns, local_current) = extract_turns(input);
                 let (answer, used_image) =
                     infer_local(s, &model, system, &local_turns, &local_current, opts, sink)?;
                 let meta = json!({
@@ -781,8 +783,7 @@ pub(crate) fn infer_step_for_window(
     if opts.direct_reply {
         model["directReply"] = json!(true);
     }
-    let (mut turns, current) = extract_turns(input);
-    turns.extend_from_slice(extra_turns);
+    let (turns, current) = extract_turns(input);
     let (answer, used_image) = infer_local(s, &model, system, &turns, &current, opts, sink)?;
     let meta = json!({
         "mode": "local",
@@ -1462,6 +1463,28 @@ mod tests {
         let (answer, used) = infer_local(&s, &model, "", &[], &Value::Null, &opts, &mut |_| {}).unwrap();
         assert!(!used);
         assert!(answer.contains("Prepare local vision"));
+    }
+
+    #[test]
+    fn every_tool_transport_applies_the_same_source_policy() {
+        let temp=tempfile::tempdir().unwrap();
+        let s=Store::with_key(temp.path().into(),&[32;32]).unwrap();
+        s.set("activitySettings",&json!({"enabled":true,"scope":"selected","sources":["com.example.paper","com.apple.MobileSMS"]})).unwrap();
+        let rows=json!([
+            {"source":"com.example.paper","text":"public workshop schedule","title":"Paper"},
+            {"source":"import-note","text":"private notebook line"},
+            {"source":"com.apple.MobileSMS","text":"private message"},
+            {"source":"com.example.removed","text":"removed application"}
+        ]);
+        let tool=json!({"tool":"search_memory","passages":rows});
+        let input=json!({"observations":rows,"saved_lists":rows,"earlier_passages":rows,"tool_results":[tool],
+            "this_conversation":[{"answer":"unshared previous turn"}],"working_context":"private summary"});
+        let text=cloud_input(&s,&input,"OpenAI").unwrap().to_string();
+        let native=cloud_tool_turns(&s,&[NativeToolTurn{assistant_text:String::new(),calls:vec![],results:vec![("1".into(),"search_memory".into(),tool.to_string())]}]).unwrap();
+        for payload in [text,native[0].results[0].2.clone()] {
+            assert!(payload.contains("public workshop schedule"));
+            for private in ["private notebook line","private message","removed application","unshared previous turn","private summary"] {assert!(!payload.contains(private));}
+        }
     }
 
     #[test]

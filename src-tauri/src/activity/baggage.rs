@@ -964,6 +964,8 @@ pub(super) fn answer(s: &Store, a: &Value, q: &str, epoch: &Value) -> Res<Option
             };
             trip["rainLayer"] = json!(listed(&["rain shell", "rain jacket"]));
             trip["warmLayer"] = json!(listed(&["hoodie", "hoodies", "sweatshirt", "sweatshirts"]));
+            trip["estimatedHeadroomGrams"] = json!(high.filter(|_| measured.is_none() && compares_checked && !awaiting).map(|grams| fees.limit.saturating_sub(grams)));
+            trip["listTitle"]=json!(visible_list.map(|(_,title,_,_)|note_name(title)));
             trip["generation"] = cfg["generation"].clone();
             result["forecastTrip"] = trip;
         } else {

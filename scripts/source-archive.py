@@ -5,7 +5,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parents[1]
 files = [
-    "README.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE", ".gitignore", "index.html", "package.json",
+    "README.md", "CONTRIBUTING.md", "vite.config.ts", "SECURITY.md", "LICENSE", ".gitignore", "index.html", "package.json",
     "package-lock.json", "tsconfig.json", "playwright.config.ts", "rust-toolchain.toml",
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs",
     "src-tauri/runtime/LICENSE", "src-tauri/overlay.m", "src-tauri/calendar.m", "src-tauri/native.m", "src-tauri/Info.plist", "src-tauri/entitlements.plist", "src-tauri/meeting.m", "src-tauri/voice.m", "src-tauri/activity.m", "src-tauri/bag_vision.m", "src-tauri/tauri.conf.json", "website/index.html",

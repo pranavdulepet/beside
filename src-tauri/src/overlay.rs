@@ -22,6 +22,17 @@ pub fn live_elements(s: &Store) -> Value {
     if config["enabled"] != true {
         return Value::Null;
     }
+    capture(s,config,None)
+}
+
+pub fn one_time_elements(s:&Store, gesture:&str) -> Value {
+    let Some((target,expires))=crate::point::one_time_owner(s,gesture) else {return Value::Null;};
+    let Ok(cfg)=crate::activity::config(s) else {return Value::Null;};
+    capture(s,json!({"scope":"gesture","owner":target,"expires":expires,"generation":cfg["generation"]}),Some(gesture))
+}
+
+fn capture(s:&Store, config:Value, gesture:Option<&str>) -> Value {
+    if crate::activity::synthetic_screen() { return Value::Null; }
     let generation = config["generation"].clone();
     let config = CString::new(config.to_string()).unwrap();
     let ptr = unsafe { beside_capture_front_elements(config.as_ptr()) };
@@ -33,6 +44,7 @@ pub fn live_elements(s: &Store) -> Value {
             .unwrap_or_else(|_| json!({"elements": []}));
         beside_free(ptr);
         parsed["generation"] = generation;
+        if let Some(gesture)=gesture {parsed["gesture"]=json!(gesture);}
         if usable(s, &parsed) {
             parsed
         } else {
@@ -49,7 +61,7 @@ pub fn describe_front(s: &Store) -> Value {
     snap
 }
 
-fn owner(snap: &Value) -> Value {
+pub(crate) fn owner(snap: &Value) -> Value {
     json!({"pid":snap["pid"],"wid":snap["wid"],"bundle":snap["bundle"],
         "window":snap.get("window").unwrap_or(&snap["windowFrame"])})
 }
@@ -67,6 +79,10 @@ pub fn current(snap: &Value) -> bool {
 }
 
 fn current_config(s: &Store, snap: &Value) -> Option<Value> {
+    if let Some(id)=snap["gesture"].as_str() {
+        let (window,expires)=crate::point::one_time_owner(s,id)?;
+        return (window==owner(snap) && current(snap)).then(||json!({"scope":"gesture","owner":window,"expires":expires}));
+    }
     crate::activity::config(s).ok().filter(|cfg| {
         cfg["enabled"] == true && cfg["generation"] == snap["generation"] && current(snap)
     })
@@ -97,11 +113,12 @@ pub fn present(s: &Store, snap: &Value, steps: &mut Vec<Value>) {
     }
     for step in steps {
         step["owner"] = target.clone();
+        if let Some(id)=snap["gesture"].as_str(){step["gesture"]=json!(id);}
     }
 }
 
 pub fn replay(s: &Store, step: &Value) -> Res<Value> {
-    let snap = live_elements(s);
+    let snap = step["gesture"].as_str().map(|id|one_time_elements(s,id)).unwrap_or_else(||live_elements(s));
     if owner(&snap) != step["owner"] || !current(&snap) {
         return Err("The window changed. Ask Beside to point again.".into());
     }
@@ -123,40 +140,16 @@ pub fn clear() {
 
 pub fn wants_guidance(question: &str) -> bool {
     let q = question.to_lowercase();
-    [
-        "where is",
-        "where's",
-        "where’s",
-        "where can i",
-        "where do i",
-        "where are",
-        "how do i",
-        "how can i",
-        "how to ",
-        "show me",
-        "point to",
-        "point at",
-        "point me",
-        "highlight",
-        "which button",
-        "which menu",
-        "which setting",
-        "which tab",
-        "what button",
-        "click",
-        "walk me through",
-        "guide me",
-        "find the ",
-        "find my ",
-        "locate ",
-        "take me to",
-        "next step",
-        "what next",
-        "what's next",
-        "whats next",
-    ]
-    .iter()
-    .any(|cue| q.contains(cue))
+    static DIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"\b(click|tap|which (button|menu|setting|tab)|what button|point (to|at|me)|take me to|next step|what['’]?s next|what next)\b"
+    ).unwrap());
+    static ASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"\b(where|how|find|locate|show me|highlight|walk me through|guide me)\b"
+    ).unwrap());
+    static INTERFACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"\b(button|menu|settings?|tabs?|sidebar|toolbar|toggle|checkbox|switch|dialog|icon|preferences|automations|shortcuts?|download|export|upload|log in|sign in|this (app|page|window|screen)|on (my|this) screen)\b"
+    ).unwrap());
+    DIRECT.is_match(&q) || (ASK.is_match(&q) && INTERFACE.is_match(&q))
 }
 
 static POINT_TAG: LazyLock<Regex> =
@@ -503,6 +496,9 @@ mod tests {
             "where can i see my automations in antigravity?"
         ));
         assert!(!wants_guidance("Summarize this email"));
+        assert!(!wants_guidance("Where do I pick up the kiln-room tokens for today's workshop?"));
+        assert!(!wants_guidance("Show me my packing list"));
+        assert!(wants_guidance("Where can I find the accessibility settings?"));
     }
 
     #[test]

@@ -7,6 +7,7 @@ extern "C" {
     fn beside_semantic(p: *const c_char, out: *mut f32, n: i32) -> i32;
     fn beside_request_notifications();
     fn beside_notify_when_ready();
+    fn beside_places(p: *const c_char) -> *mut c_char;
     fn beside_entities(p: *const c_char) -> *mut c_char;
     fn beside_free(p: *mut c_char);
     fn beside_quiet_power(seconds: f64) -> i32;
@@ -14,12 +15,14 @@ extern "C" {
     fn beside_keyboard_idle_seconds() -> f64;
     fn beside_background_thread();
 }
-pub fn names(s: &str) -> Vec<String> {
+pub fn names(s: &str) -> Vec<String> { entities(s,false) }
+pub fn places(s: &str) -> Vec<String> { entities(s,true) }
+fn entities(s:&str, places:bool) -> Vec<String> {
     let Ok(c) = CString::new(s) else {
         return vec![];
     };
     unsafe {
-        let p = beside_entities(c.as_ptr());
+        let p = if places { beside_places(c.as_ptr()) } else { beside_entities(c.as_ptr()) };
         if p.is_null() {
             return vec![];
         }

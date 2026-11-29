@@ -1,0 +1,41 @@
+name: Test Beside
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Prepare project dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          scripts/prepare-runtime.sh
+          brew list ollama >/dev/null 2>&1 || brew install ollama
+          nohup ollama serve >"$RUNNER_TEMP/ollama.log" 2>&1 </dev/null &
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:11434/api/version; then break; fi
+            sleep 1
+          done
+          ollama pull llama3.2:3b
+      - name: Test native code and the provider helper
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          (cd src-tauri/confidential && go test ./...)
+          cargo build --locked --manifest-path src-tauri/Cargo.toml
+      - name: Package and exercise the app
+        run: |
+          scripts/release.sh
+          npx playwright install chromium
+          BESIDE_TEST_CHROMIUM=playwright npm run test:ui

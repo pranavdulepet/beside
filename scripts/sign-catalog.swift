@@ -16,12 +16,21 @@ let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
 var result: CFTypeRef?
 var lookup = base
 lookup[kSecReturnData as String] = true
-let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+var status = SecItemCopyMatching(lookup as CFDictionary, &result)
+if status == errSecItemNotFound {
+    lookup[kSecAttrService as String] = "studio.sumi.release.catalog"
+    status = SecItemCopyMatching(lookup as CFDictionary, &result)
+}
 typealias CatalogSigner = Curve25519.Signing.PrivateKey
 let signer: CatalogSigner
+let pinned = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("catalog/publisher.pub")
 if status == errSecSuccess, let data = result as? Data {
     signer = try Curve25519.Signing.PrivateKey(rawRepresentation: data)
 } else if status == errSecItemNotFound && args.last == "--initialize" {
+    if FileManager.default.fileExists(atPath: pinned.path) {
+        fail("The catalog already has a trusted publisher. Restore its signing key before publishing.")
+    }
     signer = Curve25519.Signing.PrivateKey()
     var entry = base
     entry[kSecValueData as String] = signer.rawRepresentation
@@ -29,6 +38,12 @@ if status == errSecSuccess, let data = result as? Data {
     guard SecItemAdd(entry as CFDictionary, nil) == errSecSuccess else { fail("Could not store the publishing key.") }
 } else {
     fail("Could not read the publishing key. Initialize it once on the release Mac.")
+}
+if FileManager.default.fileExists(atPath: pinned.path) {
+    let expected = try String(contentsOf: pinned, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard signer.publicKey.rawRepresentation.base64EncodedString() == expected else {
+        fail("This signing key does not match the trusted catalog publisher.")
+    }
 }
 let payload = try Data(contentsOf: URL(fileURLWithPath: args[0]))
 guard let modelList = try JSONSerialization.jsonObject(with: payload) as? [String: Any],

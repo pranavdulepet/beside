@@ -129,6 +129,8 @@ export function ThinkingSettings({
       name="Settings"
       margin={
         <>
+          {data.otherNotebooks?.map((book: Row) => <button key={book.id} title={book.path}
+            onClick={() => act('switchNotebook', {id: book.id})}>{book.label}</button>)}
           <button onClick={() => act('openFolder')}>
             Open notebook folder
           </button>

@@ -61,15 +61,17 @@ pub(super) fn replace(s: &Store, kind: &str, notes: &[[String; 3]], epoch: &Valu
     // The old snapshot can still identify unlabelled quotes from earlier versions.
     let next_epoch = json!(id());
     crate::floating_chats::import_quotes::replace_snapshot(&tx, kind, &next, epoch, &next_epoch)?;
-    tx.execute("DELETE FROM imported_passages WHERE kind=?", [kind])
-        .msg()?;
     {
-        let mut insert = tx
-            .prepare("INSERT INTO imported_passages(id,title,body,kind) VALUES (?,?,?,?)")
-            .msg()?;
-        for (key, (title, body)) in next {
-            insert.execute(params![key, title, body, kind]).msg()?;
+        let mut old = tx.prepare("SELECT id,title,body FROM imported_passages WHERE kind=?").msg()?;
+        let old = old.query_map([kind],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))
+            .msg()?.collect::<rusqlite::Result<Vec<_>>>().msg()?;
+        let mut changed = next;
+        for (id,title,body) in old {
+            if changed.get(&id) == Some(&(title.as_str(),body.as_str())) { changed.remove(&id); }
+            else { tx.execute("DELETE FROM imported_passages WHERE id=?", [&id]).msg()?; }
         }
+        let mut insert=tx.prepare("INSERT INTO imported_passages(id,title,body,kind) VALUES(?,?,?,?)").msg()?;
+        for (key,(title,body)) in changed { insert.execute(params![key,title,body,kind]).msg()?; }
     }
     if kind == "note" {
         super::baggage::refresh_recent(&tx, &cfg, Utc::now().timestamp())?;
@@ -115,7 +117,7 @@ pub(super) fn candidates_of_kind(
         query = format!("({query}) AND ({query} OR {})", group(context));
     }
     let db = s.db.lock().unwrap();
-    let mut q = db.prepare("SELECT id,title,body,kind FROM imported_passages WHERE imported_passages MATCH ? AND (?2 IS NULL OR kind=?2) ORDER BY bm25(imported_passages,0,4,1,0),id LIMIT 24").msg()?;
+    let mut q = db.prepare("SELECT a.id,a.title,a.body,a.kind FROM passage_search JOIN imported_passages a ON -a.rowid=passage_search.rowid WHERE passage_search MATCH ? AND (?2 IS NULL OR a.kind=?2) ORDER BY bm25(passage_search,4,1),a.id LIMIT 24").msg()?;
     let rows = q.query_map(params![query, kind], row).msg()?;
     rows.collect::<Result<Vec<_>, _>>().msg()
 }

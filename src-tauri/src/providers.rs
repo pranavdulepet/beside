@@ -29,16 +29,19 @@ pub(crate) fn http() -> &'static ureq::Agent {
 fn account(s: &Store, k: &str) -> String {
     format!("{}-{k}", &hash(&s.root.to_string_lossy())[..24])
 }
+fn service(s: &Store) -> &'static str {
+    if s.location.legacy { "studio.sumi.providers" } else { "studio.beside.providers" }
+}
 fn vault(s: &Store, k: &str, v: &Value) -> Res<()> {
     security_framework::passwords::set_generic_password(
-        "studio.beside.providers",
+        service(s),
         &account(s, k),
         v.to_string().as_bytes(),
     )
     .msg()
 }
 pub(crate) fn credential(s: &Store, k: &str) -> Res<Value> {
-    serde_json::from_slice(&keychain("studio.beside.providers", &account(s, k))?).msg()
+    serde_json::from_slice(&keychain(service(s), &account(s, k))?).msg()
 }
 fn response(r: Result<ureq::Response, ureq::Error>) -> Res<Value> {
     let res = r.map_err(|e| match e {
@@ -107,7 +110,7 @@ pub fn disconnect(s: &Store, k: &str) -> Res<()> {
         None
     };
     match security_framework::passwords::delete_generic_password(
-        "studio.beside.providers",
+        service(s),
         &account(s, k),
     ) {
         Err(e) if e.code() != -25300 => return Err(e.to_string()),
@@ -483,7 +486,7 @@ fn plan_lock(s: &Store) -> Res<std::fs::File> {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(s.root.join(".beside/plan.lock"))
+        .open(s.private().join("plan.lock"))
         .msg()?;
     f.lock().msg()?;
     Ok(f)

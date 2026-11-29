@@ -24,19 +24,22 @@ double beside_keyboard_idle_seconds(void) {
     return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventKeyDown);
 }
 int beside_heavy_allowed(void) {return beside_quiet_power(90.);}
-char *beside_entities(const char *input) {
+static char *tagged_entities(const char *input, NLTag wanted) {
  @autoreleasepool {
   NSString *s=[NSString stringWithUTF8String:input];
   if(!s)return strdup("[]");
   NLTagger *tagger=[[NLTagger alloc]initWithTagSchemes:@[NLTagSchemeNameType]];
   tagger.string=s;NSMutableArray *names=[NSMutableArray array];
   [tagger enumerateTagsInRange:NSMakeRange(0,s.length) unit:NLTokenUnitWord scheme:NLTagSchemeNameType options:NLTaggerOmitWhitespace|NLTaggerJoinNames usingBlock:^(NLTag tag,NSRange range,BOOL *stop){
-    (void)stop; if([tag isEqualToString:NLTagPersonalName]) [names addObject:[s substringWithRange:range]];
+    (void)stop; if([tag isEqualToString:wanted]) [names addObject:[s substringWithRange:range]];
   }];
   NSData *data=[NSJSONSerialization dataWithJSONObject:names options:0 error:nil];
   return strdup([[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding] UTF8String]);
  }
 }
+char *beside_entities(const char *input) {return tagged_entities(input,NLTagPersonalName);}
+char *beside_places(const char *input) {return tagged_entities(input,NLTagPlaceName);}
+
 void beside_free(char *p){free(p);}
 static int semantic_vector(const char *input, float *result, int length, BOOL project) {
     @autoreleasepool {

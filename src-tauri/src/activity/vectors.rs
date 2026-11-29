@@ -34,7 +34,22 @@ pub(super) fn init(s: &Store) -> Res<()> {
         tx.execute_batch("DROP TRIGGER IF EXISTS activity_unembed; DROP TABLE activity_vectors;")
             .msg()?;
     }
+    let old_imports: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='imported_passages' AND upper(sql) LIKE 'CREATE VIRTUAL%')",[],|r|r.get(0)).msg()?;
+    let index_exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='passage_search')",[],|r|r.get(0)).msg()?;
+    if old_imports {
+        tx.execute_batch("DROP VIEW IF EXISTS retrieval_passages;
+            ALTER TABLE imported_passages RENAME TO imported_before_shared_index;").msg()?;
+    }
     tx.execute_batch(include_str!("../activity.sql")).msg()?;
+    if old_imports {
+        tx.execute_batch("INSERT INTO imported_passages SELECT id,title,body,kind FROM imported_before_shared_index;
+            DROP TABLE imported_before_shared_index;").msg()?;
+    }
+    if !index_exists {
+        tx.execute_batch("INSERT INTO passage_search(passage_search) VALUES('rebuild');
+            DROP TRIGGER IF EXISTS activity_index; DROP TRIGGER IF EXISTS activity_unindex;
+            DROP TABLE IF EXISTS activity_search;").msg()?;
+    }
     tx.commit().msg()
 }
 
@@ -220,7 +235,7 @@ pub(super) fn embed(s: &Store, text: &str) -> Vector {
         use std::sync::atomic::{AtomicBool, Ordering};
         static WARMING: AtomicBool = AtomicBool::new(false);
         if !WARMING.swap(true, Ordering::AcqRel) {
-            let base = s.root.join(".beside");
+            let base = s.private();
             std::thread::spawn(move || {
                 if verified_blob(&path, &space, true) {
                     let _ = crate::bundled::warm(
@@ -240,14 +255,17 @@ pub(super) fn passage_text(title: &str, body: &str) -> String {
 }
 
 pub(crate) fn backfill(s: &Store, limit: usize, idle: impl Fn() -> bool) -> Res<()> {
-    let model = dense_model_for(s);
+    backfill_with_model(s, limit, idle, dense_model_for(s))
+}
+
+fn backfill_with_model(s: &Store, limit: usize, idle: impl Fn() -> bool, model: Option<(PathBuf, String)>) -> Res<()> {
     let target = model
         .as_ref()
         .map(|m| m.1.clone())
         .unwrap_or_else(|| native("index revision").space);
     let rows = {
         let db = s.db.lock().unwrap();
-        let mut stmt = db.prepare("SELECT a.id,a.title,a.body FROM activity a
+        let mut stmt = db.prepare("SELECT a.id,a.title,a.body FROM retrieval_passages a
             LEFT JOIN activity_vectors v ON v.event_id=a.id
             WHERE v.event_id IS NULL OR (v.space<>? AND (? NOT LIKE 'apple-%' OR v.space<>'lexical-1'))
             ORDER BY a.stamp DESC LIMIT ?").msg()?;
@@ -279,9 +297,13 @@ pub(crate) fn backfill(s: &Store, limit: usize, idle: impl Fn() -> bool) -> Res<
         }
         let mut db = s.db.lock().unwrap();
         let tx = db.transaction().msg()?;
+        // Imports may be refreshed or forgotten while their vector is computed.
+        let unchanged: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM retrieval_passages WHERE id=? AND title=? AND body=?)",
+            params![id,title,body], |r|r.get(0)).msg()?;
+        if !unchanged { continue; }
         tx.execute("DELETE FROM activity_vectors WHERE event_id=?", [&id])
             .msg()?;
-        tx.execute("INSERT INTO activity_vectors(event_id,space,feature) SELECT id,?,? FROM activity WHERE id=?",
+        tx.execute("INSERT INTO activity_vectors(event_id,space,feature) SELECT id,?,? FROM retrieval_passages WHERE id=?",
             params![vector.space,vector.feature,id]).msg()?;
         tx.commit().msg()?;
     }
@@ -316,7 +338,7 @@ mod tests {
         let unused_model = dir.path().join("cold.gguf");
         let result = crate::bundled::passage_embedding(&s, &unused_model, "question", true);
         assert_eq!(result.unwrap_err(), "The embedding model is cold.");
-        assert!(!s.root.join(".beside/embedding.pid").exists());
+        assert!(!s.private().join("embedding.pid").exists());
     }
 
     #[test]
@@ -360,6 +382,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let s = Store::with_key(tmp.path().into(), &[16; 32]).unwrap();
         init(&s).unwrap();
+        s.set("activitySettings",&json!({"enabled":true,"scope":"selected","sources":["display","com.apple.Notes"]})).unwrap();
         let v = native("trilobite");
         let mut db = s.db.lock().unwrap();
         let tx = db.transaction().unwrap();
@@ -392,6 +415,13 @@ mod tests {
             .unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["id"], "row-74");
+        // A new import is immediately searchable, but its missing vector must
+        // never disable the existing semantic results in sqlite-vec.
+        s.db.lock().unwrap().execute(
+            "INSERT INTO imported_passages(id,title,body,kind) VALUES('pending','Studio','A fresh delivery','note')", []
+        ).unwrap();
+        let found = super::super::search_excluding(&s, "trilobite", &[], "", "", "", (true, false)).unwrap();
+        assert_eq!(found[0]["id"], "row-74");
     }
 
     #[test]
@@ -406,7 +436,7 @@ mod tests {
         s.db.lock().unwrap().execute_batch("CREATE VIRTUAL TABLE activity_vectors USING vec0(event_id TEXT PRIMARY KEY,feature float[192]);").unwrap();
         init(&s).unwrap();
         s.db.lock().unwrap().execute("INSERT INTO activity VALUES('a','display','Planning','Library visit tomorrow',unixepoch(),'test')",[]).unwrap();
-        backfill(&s, 10, || true).unwrap();
+        backfill_with_model(&s, 10, || true, None).unwrap();
         let db = s.db.lock().unwrap();
         assert_eq!(
             db.query_row("SELECT count(*) FROM activity_vectors", [], |r| r

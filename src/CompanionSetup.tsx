@@ -27,8 +27,9 @@ export function CompanionSetup({settings, finish}: {
   settings: Row;
   finish: (next: Row, destination?: 'sources' | 'cloud') => void;
 }) {
-  const modelStep = settings.companionSetup === 'model';
   const pointStep = settings.companionSetup === 'point';
+  const pointNeedsModel = pointStep && !settings.localModel?.name;
+  const modelStep = settings.companionSetup === 'model' || pointNeedsModel;
   const [choice, setChoice] = useState<Choice | null>(null);
   const [skipCopy, setSkipCopy] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -83,7 +84,7 @@ export function CompanionSetup({settings, finish}: {
         if (source?.op === 'useInstalledModel') setSkipCopy(true);
         throw e;
       }
-      if (model?.name) await step(settings.enabled ? 'ready' : 'screen');
+      if (model?.name) await step(pointNeedsModel ? 'point' : settings.enabled ? 'ready' : 'screen');
     });
   }
   async function allowScreen(scope: 'displays' | 'on-demand') {
@@ -101,8 +102,8 @@ export function CompanionSetup({settings, finish}: {
   }
   return (
     <section className="companion-start" aria-label="Set up Beside">
-      <h1>{modelStep ? 'Ask from the app you’re in.' : pointStep ? 'Read only when you ask.' : 'Remember what you’ve seen?'}</h1>
-      <p>{modelStep
+      <h1>{pointNeedsModel ? 'Read this window privately.' : modelStep ? 'Ask from the app you’re in.' : pointStep ? 'Read only when you ask.' : 'Remember what you’ve seen?'}</h1>
+      <p>{pointNeedsModel ? 'Reading one window uses a model on this Mac. Install one before granting screen access.' : modelStep
         ? 'Download a private model on this Mac, or connect ChatGPT, Claude, or Gemini.'
         : pointStep
           ? 'The shortcut lets a local model read the window under your pointer. Your chat saves the question, reply and quoted line. The screenshot stays in memory until you dismiss Beside.'
@@ -113,21 +114,21 @@ export function CompanionSetup({settings, finish}: {
           <button className="primary" type="button" disabled={!!work || checking} onClick={() => void useModel(choice)}>
             {choice.title}
           </button>
-        ) : !checking && (
+        ) : !pointNeedsModel && !checking && (
           <button className="primary" type="button" disabled={!!work} onClick={() => finish(settings, 'cloud')}>
             Connect ChatGPT or cloud
           </button>
         )}
         <div className="setup-links">
-          {choice && (
+          {choice && !pointNeedsModel && (
             <button type="button" className="bar-link" disabled={!!work} onClick={() => finish(settings, 'cloud')}>
               Connect ChatGPT or cloud
             </button>
           )}
           <button type="button" className="bar-link" disabled={!!work} onClick={() => void useModel(null)}>Choose a model file…</button>
-          <button type="button" className="bar-link" disabled={!!work} onClick={() => void run('finish', () => step('ready'))}>Set up later</button>
+          <button type="button" className="bar-link" disabled={!!work} onClick={() => void run('finish', () => step(pointNeedsModel ? 'screen' : 'ready'))}>{pointNeedsModel ? 'Back to screen options' : 'Set up later'}</button>
         </div>
-        {!checking && !choice && !error && <small>Free up disk space to download a local model, or connect a cloud account now.</small>}
+        {!checking && !choice && !error && <small>Free up disk space, or choose a model file already on this Mac.</small>}
       </> : <>
         <button className="primary" type="button" disabled={!!work} onClick={() => void allowScreen(pointStep ? 'on-demand' : 'displays')}>
           {settings.screenPermission ? pointStep ? 'Use the shortcut only' : 'Turn on screen memory' : 'Allow Screen Recording'}

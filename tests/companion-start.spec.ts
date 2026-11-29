@@ -96,6 +96,32 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
   } finally { await closeNotebook(book); }
 });
 
+test('forgetting a screen from its visible receipt keeps the other answer open', async ({page}) => {
+  page.setDefaultTimeout(10000);
+  const book = await fixtureNotebook();
+  try {
+    await book.rpc('companionSetup', {step:'ready'});
+    await book.rpc('activityConfigure', {scope:'displays'});
+    await book.rpc('activityConfigure', {enabled:true});
+    await book.rpc('fixtureActivity', {source:'display',title:'Workshop rota',body:'Collect the prints from the east door.'});
+    const {epoch,events} = await book.rpc('activityJournal');
+    const id = '33af9bad-e254-4d38-8159-da6295cc99cb';
+    await book.rpc('saveFloatingChat', {chats:[{id,title:'Workshop visit',updatedAt:123,epoch,turns:[
+      {id:'independent',question:'Bring anything?',answer:'Bring a pencil.',sources:[],epoch},
+      {id:'dependent',question:'Which door?',answer:events[0].snippet,sources:[{id:events[0].id,title:'Workshop rota'}],epoch},
+    ]}]});
+    await openCompanion(page, (op,args) => nativeWindow.has(op) ? Promise.resolve(null) : book.rpc(op,args));
+    await page.getByRole('button',{name:'Chats',exact:true}).click();
+    await page.getByRole('button',{name:/Workshop visit/}).click();
+    await page.locator('.activity-turn').last().getByRole('button',{name:'Workshop rota'}).click();
+    await page.getByRole('button',{name:'Open in Memory'}).click();
+    await page.locator('.answer-evidence').getByRole('button',{name:'Forget',exact:true}).click();
+    await page.getByRole('navigation',{name:'Beside menu'}).getByRole('button',{name:'Ask Beside'}).click();
+    await expect(page.locator('.activity-turn .reply')).toHaveText(['Bring a pencil.','Source passage removed.']);
+    expect((await book.rpc('floatingChats'))[0].id).toBe(id);
+  } finally { await closeNotebook(book); }
+});
+
 test('an empty notebook can start quietly and keeps the decision after a relaunch', async ({page}, info) => {
   const book = await fixtureNotebook();
   const calls: string[] = [];
@@ -146,6 +172,30 @@ test('first launch lets users connect a cloud model from step 1 and continues to
     await page.getByRole('button', {name: 'Keep it off'}).click();
     await expect(page.getByRole('textbox', {name: 'Your question'})).toBeFocused();
   } finally { await closeNotebook(book); }
+});
+
+test('cloud-only setup offers a local model before requesting one-window access', async ({page}) => {
+  const book=await fixtureNotebook();
+  const calls:string[]=[];
+  let installed=false;
+  try {
+    await book.rpc('companionSetup',{step:'screen'});
+    await openCompanion(page,async(op,args)=>{
+      calls.push(op);
+      if(nativeWindow.has(op)) return null;
+      if(op==='modelDownloadStatus') return {choices:[{label:'Local model',file:'local.gguf',fits:true,installedCopy:true}]};
+      if(op==='useInstalledModel') { installed=true; return {name:'Local model'}; }
+      const result=await book.rpc(op,args);
+      return op==='activitySettings' ? {...result,brain:{mode:'cloud'},localModel:installed?{name:'Local model'}:null,screenPermission:false}:result;
+    });
+    await page.getByRole('button',{name:'Only when I ask',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Read this window privately.'})).toBeVisible();
+    expect(calls).not.toContain('activityPermission');
+    await page.getByRole('button',{name:'Use Local model',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Read only when you ask.'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Allow Screen Recording'})).toBeVisible();
+    expect(calls).not.toContain('activityPermission');
+  } finally {await closeNotebook(book);}
 });
 
 test('a public topic can be clarified without a model, and a private follow-up stays local', async ({page}) => {
@@ -236,7 +286,7 @@ test('reading only on summon survives a restart and never starts the observer', 
       if (nativeWindow.has(op)) return null;
       if (op === 'activityPermission') return screenPermission;
       const result = await book.rpc(op, args);
-      return op === 'activitySettings' ? {...result, screenPermission} : result;
+      return op === 'activitySettings' ? {...result, screenPermission, localModel: {name:'Local test model'}} : result;
     });
     await page.getByRole('button', {name: 'Only when I ask', exact: true}).click();
     await expect(page.getByRole('heading', {name: 'Read only when you ask.'})).toBeVisible();

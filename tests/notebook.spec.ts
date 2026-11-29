@@ -992,7 +992,7 @@ test('Desk distinguishes accepted ink, a written alternative, dismissal and movi
     await page.getByText('Details', {exact: true}).click();
     await page.getByText('How the score is measured').click();
     await expect(
-      page.getByText('Ghost ink · 1 accepted of 4 shown.'),
+      page.getByText('Writing suggestions · 1 accepted of 4 shown.'),
     ).toBeVisible();
     await page.getByText('Prediction record', {exact: true}).click();
     await expect(page.getByText('You wrote · it a rehearsal.')).toBeVisible();

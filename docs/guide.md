@@ -41,7 +41,7 @@ Forgetting a passage, import, or memory also removes what Beside derived from it
 Beside runs on your Mac by default.
 
 - **Web search:** Current public questions look up public pages automatically (using Exa, Brave if configured, or DuckDuckGo) without attaching your private notes.
-- **Optional cloud models:** You can connect a cloud account or API key in Settings. Nothing is sent until you explicitly enable cloud sharing, and private memories stay on your Mac.
+- **Optional cloud models:** You can connect a cloud account or API key in Settings. Nothing is sent until you explicitly enable cloud sharing, and private memories stay on your Mac. Beside uses a local model for imported Notes and Mail, Messages drafts and documents from your folders. The cloud can use permitted screen passages and the profile you share.
   - **Mask identifying text** swaps names, emails, phone numbers, and home paths for temporary aliases before sending and restores them locally, while keeping images on your Mac.
   - **Tinfoil** runs through a verified confidential compute router.
 
@@ -60,3 +60,7 @@ In **Connections**, you can connect tools like **ChatGPT Work mode (Codex)**, **
 - **Shortcut does nothing:** Open Beside from the menu bar; **Sources** will flag if another app already uses **⌥⇧Space**.
 - **Beside can’t see a window:** Check **Sources** and verify Screen Recording / Accessibility are enabled in **System Settings → Privacy & Security**, then reopen Beside.
 - **A note isn’t showing up:** Refresh Apple Notes in **Sources**, or add the folder containing your file.
+
+### Opening an earlier notebook
+
+Beside reopens an existing encrypted notebook with its original Keychain key. If both notebook folders exist, open Notebook → Settings and choose **Open earlier notebook** or **Open current notebook**. Switching restarts Beside. Each history keeps its own permissions, agent connections and model settings. If the key is missing, restore it from the original Mac’s Keychain.

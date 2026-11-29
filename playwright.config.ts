@@ -8,7 +8,7 @@ export default defineConfig({
     viewport: {width: 980, height: 730},
     launchOptions: {
       executablePath:
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        process.env.BESIDE_TEST_CHROMIUM === 'playwright' ? undefined : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     },
   },
   webServer: {

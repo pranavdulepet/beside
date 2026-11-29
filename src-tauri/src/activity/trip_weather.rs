@@ -152,6 +152,12 @@ pub(super) fn attach(reply: &mut Value, trip: &Value) {
     let label = day.format("%b %-d");
     let explanation = match forecast {
         Some(((low, high, rain), fetched, source_url)) => {
+            if (rain >= 50.0 && trip["rainLayer"] != true || low < 10.0 && trip["warmLayer"] != true)
+                && trip["estimatedHeadroomGrams"].as_u64().is_some_and(|g| g<=1000) {
+                let title=trip["listTitle"].as_str().unwrap_or("your packing list");
+                reply["answer"]=json!(format!("Hold off on the extra bag. The estimate from “{title}” leaves at most 1 kg to spare. Weigh the packed suitcase with the extra layer before paying."));
+                reply["baggageAwaitingWeight"]=json!(true);
+            }
             let packing = if rain >= 50.0 && trip["rainLayer"] == true {
                 " Your list already includes a rain layer."
             } else if low < 10.0 && trip["warmLayer"] == true {

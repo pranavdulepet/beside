@@ -13,7 +13,7 @@ pub fn setup(s: &Store) -> Res<()> {
     }
     if ours {
         atomic(
-            &s.root.join(".beside/owned-history"),
+            &s.private().join("owned-history"),
             b"Beside private Scroll history\n",
         )?
     }
@@ -103,6 +103,7 @@ pub fn state(s: &Store) -> Res<Value> {
     let mut surprises = crate::mirror::reviews(&scores, &entries, chrono::Utc::now());
     surprises.truncate(3);
     let mut out = json!({"activityConfigured":s.get("activitySettings")?["scope"]=="displays" || s.get("activitySettings")?["sources"].as_array().is_some_and(|v|!v.is_empty()),"importOffer":s.get("importOffer")?,"notes":crate::memory::timeline(s)?,"autoListings":s.get("autoListings")?,"chat":chat,"skills":crate::conversation::skills(s)?,"firstCorrection":correction,"setup":s.get("onboarded")?,"mark":s.get("mark")?,"model":s.get("model")?,"sources":s.list("source")?,"requestedExport":s.get("requestedExport")?,"current":k,"sheet":s.sheet(k)?,"sheets":sheets,"sealed":sealed,"entries":scroll::hydrate(s,entries)?,"proposals":s.list("proposal")?,"versions":versions,"scores":scores,"surprises":surprises,"reading":s.get("reading")?, "firstReading":s.get("firstReading")?,"agents":agents,"detectedAgents":seal::detected(),"log":s.list("log")?,"busy":s.reading.load(std::sync::atomic::Ordering::SeqCst),"tuning":s.list("tune")?,"backgroundIssue":s.get("backgroundIssue")?,"globalShortcutReady":s.get("globalShortcutReady")?,"catalogConfigured":crate::catalog::configured(),"catalogOff":s.get("catalogOff")?,"catalogUpdated":s.get("catalogUpdated")?,"marginOff":s.get("marginOff")?,"marginMuted":s.get("marginMuted")?,"autoStamp":s.get("autoStamp")?,"planUsage":s.get(&format!("budget/{}/ChatGPT",chrono::Utc::now().format("%Y-%m")))?, "providers":s.list("provider")?,"routes":s.list("route")?,"sealUrl":s.get("sealUrl")?,"root":s.root.to_string_lossy()});
+    out["otherNotebooks"]=json!(crate::notebook_location::alternatives(&sources::home(),&s.location));
     out["brain"] = crate::brain::status(s)?;
     out["proactive"] = json!({
         "settings": crate::proactive::settings(s)?,

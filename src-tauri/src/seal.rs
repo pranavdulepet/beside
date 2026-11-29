@@ -9,10 +9,13 @@ pub const AGENTS: [&str; 4] = ["Claude Code", "Codex", "Claude Desktop", "Cursor
 pub(crate) fn token_hash(token: &str) -> String {
     hash(&format!("beside-seal/{token}"))
 }
+pub(crate) fn token_matches(digest: &Value, token: &str) -> bool {
+    digest.as_str().is_some_and(|value| value == token_hash(token) || value == hash(&format!("sumi-seal/{token}")))
+}
 fn locate(s: &Store, token: &str) -> Res<Value> {
     s.list("agent")?
         .into_iter()
-        .find(|a| a["linkState"].is_null() && a["tokenHash"] == token_hash(token))
+        .find(|a| a["linkState"].is_null() && token_matches(&a["tokenHash"],token))
         .ok_or("This agent is not connected.".into())
 }
 pub fn authorized(s: &Store, token: &str) -> bool {
@@ -275,6 +278,8 @@ pub fn policy(s: &Store, a: &Value) -> Res<()> {
 }
 pub fn call(s: &Store, token: &str, name: &str, args: &Value) -> Res<Value> {
     let is_answer_tool = name == "beside_answer";
+    let legacy_name = name.strip_prefix("sumi_").map(|key| format!("beside_{key}"));
+    let name = legacy_name.as_deref().unwrap_or(name);
     let is_read = matches!(name, "beside_predict" | "beside_recall" | "beside_profile");
     // A queued request and revocation must agree on whether the ticket can still be answered.
     let _ticket_lock = if is_answer_tool || name == "beside_observe" {
@@ -443,7 +448,7 @@ pub fn call(s: &Store, token: &str, name: &str, args: &Value) -> Res<Value> {
         }
     }
     log["shared"] = match name {
-        "beside_recall" => json!({"items":result["items"].as_array().map_or(0,Vec::len)}),
+        "beside_recall" => json!({"items":result["items"].as_array().map_or(0,Vec::len),"references":result["items"].as_array().into_iter().flatten().map(|item|json!({"id":item["id"],"kind":item["kind"],"section":item["section"]})).collect::<Vec<_>>()}),
         "beside_profile" => {
             json!({"permittedSections":a["sections"], "memories":result["memories"].as_array().map_or(0,Vec::len)})
         }

@@ -29,7 +29,7 @@ Objective-C macOS Bridges (src-tauri/*.m)
 
 The frontend only renders the UI and streams updates from Tauri events. Rust handles database locking, encryption keys, retrieval, prompt construction, sidecar processes, and privacy checks. Seven small Objective-C files call Apple frameworks directly through C FFI so screen capture, OCR, Accessibility reads, voice input, and calendar lookup do not rely on external scripts.
 
-All notebook data is stored inside `~/Beside`. Operational state (screen history, search indexes, floating chats, and audit logs) lives in `.beside/moments.db`, which is encrypted with SQLCipher using a 32-byte key stored in macOS Keychain. Approved preferences and memories are mirrored to plain Markdown under `scroll/` (tracked in a local Git repository with hooks disabled) and `desk/`, so everything stays readable and editable outside the app.
+New notebooks live in `~/Beside`. Earlier notebooks open in their original folder with their original Keychain entry. When both exist, Notebook Settings can switch between them without merging their histories. Operational state (screen history, search indexes, floating chats, and audit logs) lives in `.beside/moments.db`, which is encrypted with SQLCipher using a 32-byte key stored in macOS Keychain. Approved preferences and memories are mirrored to plain Markdown under `scroll/` (tracked in a local Git repository with hooks disabled) and `desk/`, so everything stays readable and editable outside the app.
 
 ## Memory and retrieval
 
@@ -45,7 +45,7 @@ When you ask a question, Beside skips running synchronous OCR if the most recent
 
 ### Hybrid episodic search
 
-Saved screen passages and imported Apple Notes or Mail messages are indexed in both SQLite FTS5 (`porter unicode61`, with weights of 3 for title, 2 for source, and 1 for body) and a `sqlite-vec` (`vec0`) table storing 192-dimensional `f32` vectors partitioned by embedding space.
+Saved screen passages and imported Apple Notes or Mail messages are indexed in both SQLite FTS5 (`porter unicode61`, with weights of 4 for title and 1 for body) and a `sqlite-vec` (`vec0`) table storing 192-dimensional `f32` vectors partitioned by embedding space.
 
 At query time, Beside runs lexical search (BM25) and vector nearest-neighbor search (`k = 64`, L2 distance below `0.78`), then merges the top 16 results from each list using Reciprocal Rank Fusion ([activity/vectors.rs](../src-tauri/src/activity/vectors.rs)):
 
@@ -127,7 +127,7 @@ When quiet suggestions are enabled ([proactive.rs](../src-tauri/src/proactive.rs
 
 In a desktop assistant, privacy leaks often happen through timing and concurrency bugs, such as a background request still assembling context after the user forgets a screen or turns off cloud sharing. Beside handles this in three places.
 
-First, forgetting is transactional and epoch-fenced. Deleting an `activity` row triggers SQLite cascades that delete its vector row, FTS entry, JPEG preview, dependent habits, and linked floating-chat turns in the same transaction ([activity.sql](../src-tauri/src/activity.sql)). Any forget action or scope change increments `activityEpoch`, and in-flight requests verify their captured epoch before committing results.
+First, forgetting is transactional and epoch-fenced. Screen expiry and forgetting reconcile saved turns and invalidate derived context in the same SQL transaction. A surviving source can retain a verified quotation. Unrelated turns keep their identities. A stale window cannot save a forgotten version.
 
 Second, cloud requests pass through `CloudGrant` verification and optional masking. Before prompt assembly, Beside snapshots `brainSettings`, `activityEpoch`, `generation`, and `sourceRevision`, and verifies all four again right before opening a network socket ([brain.rs](../src-tauri/src/brain.rs)). `cloud_input` removes open-window snapshots, private or restricted notes, and prior turns sent to a different provider. When **Mask identifying text** is enabled ([privacy_bridge.rs](../src-tauri/src/privacy_bridge.rs)), secrets and Luhn-validated card numbers are redacted, images are blocked from leaving the Mac, and emails, phone numbers, paths, and names are replaced with request-scoped tokens (`[B<32hex>_PERSON_1]`) that `StreamRestorer` restores across streaming chunk boundaries. For Tinfoil, the Go sidecar ([confidential/main.go](../src-tauri/confidential/main.go)) verifies the enclave attestation document over TLS before Rust sends the prompt over stdin.
 
