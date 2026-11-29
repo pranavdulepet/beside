@@ -2625,7 +2625,9 @@ mod tests {
             let audited = [passage("display", "I own seven lanterns for stock@example.invalid.")];
             assert!(!can_stop(&grant, true, &audited));
             let irreversible = [passage("display", "4111111111111111")];
-            assert_eq!(grant.lookup_evidence(&cfg, true, q, &irreversible).next().is_none(), masked);
+            assert!(grant.lookup_evidence(&cfg, true, q, &irreversible).next().is_none());
+            let addressed = "How many lanterns do I own for stock@example.invalid?";
+            assert_eq!(grant.lookup_evidence(&cfg, true, addressed, &public).next().is_none(), masked);
         }
     }
 
