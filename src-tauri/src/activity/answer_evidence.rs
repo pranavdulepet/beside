@@ -118,6 +118,17 @@ pub(super) enum BriefAnswer {
     Name(Regex),
 }
 
+pub(super) fn labeled_values(text: &str) -> impl Iterator<Item = (String, &str)> {
+    static LABELED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(\p{L}{3,})\s+([0-9]+(?:[:./,-][0-9]+)*)\b").unwrap());
+    LABELED.captures_iter(text).filter_map(|parts| {
+        let label = crate::conversation::words(parts.get(1)?.as_str())
+            .into_iter()
+            .next()?;
+        Some((label, parts.get(2)?.as_str()))
+    })
+}
+
 impl BriefAnswer {
     pub(super) fn new(question: &str, answer: &str) -> Option<Self> {
         let answer = answer.trim_matches(['*', '\x60', '“', '”', '"']).trim();

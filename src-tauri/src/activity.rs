@@ -1001,6 +1001,10 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
         .filter(|m| !VALUE.find_iter(question).any(|q| q.as_str() == m.as_str()));
     let words = conversation::words(answer);
     let prompt = conversation::words(question);
+    let question_labels: std::collections::HashSet<_> = answer_evidence::labeled_values(question).collect();
+    let answer_labels: std::collections::HashSet<_> = answer_evidence::labeled_values(answer)
+        .filter(|pair| prompt.contains(&pair.0) && !question_labels.contains(pair))
+        .collect();
     // The lead gives the answer. Later sentences can mention superseded values
     // while explaining it, so use the lead to choose between admissible quotes.
     let lead = excerpts::sentences(answer.trim()).next().unwrap_or("");
@@ -1024,6 +1028,11 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
                 let detail = words.intersection(&evidence).any(|word| !prompt.contains(word));
                 let numeric = NUMBER.find_iter(line).any(|m| numbers.contains(m.as_str()));
                 let quoted = line.len() >= 8 && lower.contains(&line.to_lowercase());
+                // A number can be the only new detail in an otherwise terse
+                // answer. Require its exact label and an independent topic word.
+                let labeled = !answer_labels.is_empty()
+                    && evidence.intersection(&prompt).filter(|word| word.chars().any(char::is_alphabetic)).take(2).count() == 2
+                    && answer_evidence::labeled_values(line).any(|pair| answer_labels.contains(&pair));
                 // "14:20" may share no words with the passage. Require the whole
                 // value and two topic words on the same line before attaching it.
                 let exact_value = numeric_reply.is_some_and(|v| {
@@ -1031,8 +1040,8 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
                         && evidence.intersection(&prompt).filter(|w| w.chars().any(char::is_alphabetic)).take(2).count() == 2
                 });
                 let lead_value = !lead_values.is_empty() && VALUE.find_iter(line).any(|m| lead_values.contains(m.as_str()));
-                (exact_value || (numeric_reply.is_none() && (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))))
-                    .then_some(((lead_value, lead_details.intersection(&evidence).count(), quoted, numeric, overlap), line))
+                (labeled || exact_value || (numeric_reply.is_none() && (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))))
+                    .then_some(((lead_value, labeled, lead_details.intersection(&evidence).count(), quoted, numeric, overlap), line))
             }).max_by_key(|(score, _)| *score).map(|(_, line)| line)
         })?;
         Some(json!({"id":hit["id"],"title":hit["title"],"label":hit["label"],"stamp":hit["stamp"],"quote":line}))
@@ -1049,6 +1058,23 @@ fn a_number_only_reply_can_show_its_line_without_matching_part_of_a_different_ti
     let sources = receipts(&rows, question, "14:20");
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0]["quote"], rows[0]["body"]);
+}
+
+#[cfg(test)]
+#[test]
+fn receipts_attach_both_labeled_values_without_requiring_the_full_note_titles() {
+    let question = "Which tray holds the ceramic tokens for the kiln room?";
+    let answer = "Two notes conflict: East desk says tray 2, West desk says tray 8.";
+    let east = "Collect the ceramic tokens for the kiln room from tray 2.";
+    let west = "Collect the ceramic tokens for the kiln room from tray 8.";
+    let rows = [
+        json!({"id":"east","title":"East desk handover","body":east}),
+        json!({"id":"west","title":"West desk handover","body":west}),
+        json!({"id":"other","title":"Display","body":"The ceramic tokens for the kiln room are in tray 20."}),
+        json!({"id":"unrelated","title":"Desk lamps","body":"The lamps are in tray 2."}),
+    ];
+    let sources = receipts(&rows, question, answer);
+    assert_eq!(sources.iter().filter_map(|row| row["quote"].as_str()).collect::<Vec<_>>(), [east, west]);
 }
 
 #[cfg(test)]
