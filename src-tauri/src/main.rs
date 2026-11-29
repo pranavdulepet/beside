@@ -367,7 +367,6 @@ fn run() -> Res<()> {
         location.legacy = true;
         if !location.exists() { return Err("The earlier notebook is no longer available.".into()); }
     }
-    let root = location.root.clone();
     if let Some(path) = param("--import-mail-export") {
         if !location.exists() { return Err("Open your notebook first.".into()); }
         let s = Store::open_location(location)?;
@@ -407,7 +406,7 @@ fn run() -> Res<()> {
     }
     #[cfg(debug_assertions)]
     if args.iter().any(|x| x == "--fixture-rpc") {
-        return fixture_rpc(root, args.iter().any(|v| v == "--fixture-agents"));
+        return fixture_rpc(location.root, args.iter().any(|v| v == "--fixture-agents"));
     }
     let launch_model = param("--local-model").map(std::path::PathBuf::from);
     let seen_at = param("--seen-at").and_then(|v| v.parse::<i64>().ok());

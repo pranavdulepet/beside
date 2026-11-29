@@ -92,6 +92,8 @@ The runner verifies the archive digest, imports 5,183 public documents into a te
 
 The dense run used the bundled runtime and pinned Q8 weights. It put a supporting document in the first five results on 232 of 300 questions. Its gain over Beside’s text index was small on this corpus.
 
+For an external reference, BAAI reports 0.7197 nDCG@5 and 0.8154 recall@5 for its dedicated BGE base English v1.5 retriever on the SciFact test split. Beside scored below it on both measures. The BGE figures come from the publisher’s evaluation setup. [BAAI’s SciFact results](https://huggingface.co/BAAI/bge-base-en-v1.5/blob/main/README.md)
+
 On the 470 answerable questions in LongMemEval-S, Beside’s text retriever found every supporting conversation in its first five results for 404 questions. SQLite BM25 found them for 400 using the same histories. Questions that needed several conversations were harder. Beside found all the evidence for 88 of those 121 questions. This measures retrieval before embedding and answer generation. The evaluation archive includes the runner, corpus digest and per-question results. [LongMemEval](https://github.com/xiaowu0162/LongMemEval) · [Download the evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip)
 
 For an end-to-end check, pass an installed Inkling GGUF to the following command. It asks the floating assistant about a disposable workshop handover using Notes, Mail, screen history and a mix of sources. It also checks a missing detail and two contradictory notes. Each result includes the actual reply, cited sources and time to first words.
