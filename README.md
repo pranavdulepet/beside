@@ -1,6 +1,6 @@
 # Beside
 
-Beside is a personal assistant for any app on your Mac. Press **⌥⇧Space** to ask a question, get quiet help when something matches what you’re working on, and build personal context over time that stays on your Mac and moves with you.
+Beside is a personal assistant for your Mac. Press **⌥⇧Space** where you’re working to ask about the screen or something you saved. You can open the passage behind an answer and correct what Beside remembers.
 
 [Download Beside for Mac](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip) · [Watch Beside on a Mac](https://pranavdulepet.github.io/beside/#demo)
 
@@ -9,16 +9,18 @@ Beside is a personal assistant for any app on your Mac. Press **⌥⇧Space** to
 - **Finds what you closed.** Searches recent screens, Apple Notes, Mail exports, and folders you choose so you don’t hunt for something you read earlier.
 - **Helps in any app.** Tap **⌥⇧Space** to type, hold it to speak, ask where to click on screen for step-by-step pointers, or listen to a reply aloud.
 - **Steps in quietly.** Shows a small menu bar dot when a matching note, error, reply draft, or upcoming meeting comes up during a pause in typing, and backs off when you dismiss it.
-- **Private by default.** Runs locally on Apple silicon. Screen history and floating chats are encrypted, and you can forget a source. Optional cloud models support masked sharing or confidential compute.
+- **Local by default.** The answer model can run on Apple silicon. Beside encrypts screen history and floating chats. Public web lookups send search terms, and you choose whether a cloud model can receive context.
 - **Context you own.** Turns your corrections into plain Markdown files on your Mac and lets you share chosen sections with tools like ChatGPT Work mode, Claude Code, Claude Desktop, and Cursor.
 
 ## Try Beside
 
 1. **Check your Mac.** You’ll need an Apple silicon Mac (M1 or newer) running macOS 14 or later.
 2. **Open Beside.** Unzip the download, drag **Beside** into **Applications**, and open it. Because this build isn’t notarized by Apple yet, macOS may ask you to confirm it in **System Settings → Privacy & Security**. [Apple’s guide](https://support.apple.com/en-us/102445)
-3. **Pick a model.** Beside recommends a local model that fits your Mac (8 GB, 16 GB, or 32 GB+), lets you connect ChatGPT, Claude, or Gemini, or works with Ollama, LM Studio, or your own model file.
+3. **Pick a model.** Beside recommends a local download for your Mac’s memory (8 GB, 16 GB or 32 GB+). You can also sign in with ChatGPT, use a provider API key, or connect a model you already run locally.
 4. **Choose what Beside can see.** Turn on screen memory to remember work between visits, pick **Only when I ask** for a one-time look, or keep screen access off.
 5. **Ask beside your work.** Point at what you’re looking at. Tap **⌥⇧Space** to type, hold it to speak, and press **Esc** to go back.
+
+**What to expect.** In the 1.4.20 evaluation on a 48 GB M4 Pro, local Inkling finished a cited answer from one saved note in 5.2 seconds. Across 14 questions about long histories, the median was 35.6 seconds and 9 answers were correct. Timings start at question submission. [Performance and test results](docs/performance.md)
 
 ## See it in use
 

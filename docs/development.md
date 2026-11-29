@@ -21,7 +21,7 @@ Follow a shortcut, a background observation or a memory correction through the r
 | Area | Entry points |
 | --- | --- |
 | Floating sheet and voice gesture | [React sheet](../src/Activity.tsx), [native capture](../src-tauri/activity.m), [speech input](../src-tauri/voice.m) |
-| Evidence and retrieval | [Activity index](../src-tauri/src/activity.rs), [related passages and saved lists](../src-tauri/src/activity/), [file search](../src-tauri/src/activity_files.rs) |
+| Evidence and retrieval | [Passage search](../src-tauri/src/activity.rs), [index and excerpts](../src-tauri/src/activity/), [folder search](../src-tauri/src/activity_documents.rs) |
 | Model and tool selection | [Conversation](../src-tauri/src/conversation.rs), [notebook tools](../src-tauri/src/desk_tools.rs), [local runtime](../src-tauri/src/bundled.rs) |
 | Memory and ownership | [Store](../src-tauri/src/store.rs), [memory](../src-tauri/src/memory.rs), [agent access](../src-tauri/src/agent_link.rs) |
 | Tests | [Browser workflows](../tests/notebook.spec.ts) and Rust tests alongside their modules |
@@ -82,25 +82,12 @@ The native tests cover source permissions, forgetting, and retrieval after an up
 python3 scripts/eval-retrieval.py /path/to/scifact.zip
 ```
 
-The runner verifies the archive digest, imports 5,183 public documents into a temporary notebook and scores all 300 judged queries. It compares SQLite BM25 with the actual assistant retriever before and after local indexing. It reports the first five results and checks that every document was indexed. Scores describe document ranking. The product tests separately exercise the first answer, citation, source access and deletion.
+The runner checks the dataset digest and imports 5,183 documents into a disposable notebook. It scores the first five results for each of 300 judged queries, compares them with SQLite BM25 and checks that every passage was indexed. It reports ranking quality and search latency separately. For a dense-model run, supply the local Ollama embedding tag through `BESIDE_OLLAMA_EMBED_MODEL`. The published EmbeddingGemma run used its Q8 weights.
 
-| Retriever | nDCG@5 | Recall@5 |
-| --- | ---: | ---: |
-| SQLite BM25 | 0.6602 | 0.7443 |
-| Beside text index | 0.6771 | 0.7553 |
-| Beside with EmbeddingGemma 300M | 0.6789 | 0.7569 |
-| BGE small English v1.5, run locally on the same documents | 0.6853 | 0.7590 |
-
-Beside’s dense run used the bundled runtime and pinned Q8 weights. It put a supporting document in the first five results on 232 of 300 questions. BGE small did so on 234. The BGE test used titles and bodies, the publisher’s query instruction, normalized CLS vectors and exact cosine ranking.
-
-For an external reference, BAAI reports 0.7197 nDCG@5 and 0.8154 recall@5 for its dedicated BGE base English v1.5 retriever on the SciFact test split. Beside scored below it on both measures. The BGE figures come from the publisher’s evaluation setup. [BAAI’s SciFact results](https://huggingface.co/BAAI/bge-base-en-v1.5/blob/main/README.md)
-
-On the 470 answerable questions in LongMemEval-S, Beside’s text retriever found every supporting conversation in its first five results for 404 questions. SQLite BM25 found them for 400 using the same histories. Questions that needed several conversations were harder. Beside found all the evidence for 88 of those 121 questions. This measures retrieval before embedding and answer generation. The evaluation archive includes the runner, corpus digest and per-question results. [LongMemEval](https://github.com/xiaowu0162/LongMemEval) · [Download the evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip)
-
-For an end-to-end check, pass an installed Inkling GGUF to the following command. It asks the floating assistant about a disposable workshop handover using Notes, Mail, screen history and a mix of sources. It also checks a missing detail and two contradictory notes. Each result includes the actual reply, cited sources and time to first words.
-
-The [release evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip) also includes Inkling’s full replies to independently selected LongMemEval questions, manual grades against the authors’ answers, and ten cases where a proactive suggestion should appear or stay quiet.
+To time the floating assistant’s backend from question submission through the first text and the complete answer, run the six workshop cases with an existing local Inkling GGUF. The runner checks the text and sources for Notes, Mail, screen history, mixed evidence, a missing fact and conflicting records.
 
 ```sh
 python3 scripts/eval-companion.py --model /path/to/Inkling.gguf
 ```
+
+The [performance report](performance.md) gives the release results and hardware. The [evaluation archive](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip) contains the LongMemEval-S and BGE comparisons, proactive cases, individual answers, scoring decisions and commands to reproduce them.

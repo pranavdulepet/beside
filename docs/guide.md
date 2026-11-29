@@ -6,8 +6,8 @@ Beside lives in two places: a **floating sheet** (**⌥⇧Space**) for quick que
 
 Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, and open it. You’ll need an Apple silicon Mac running macOS 14 or later. Because this build isn’t notarized by Apple yet, macOS may ask you to confirm it under **System Settings → Privacy & Security → Open Anyway**. [Download Beside](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip) · [Apple’s guide](https://support.apple.com/en-us/102445)
 
-1. **Choose a model.** Beside suggests a local model that fits your Mac (starting at 8 GB of memory), lets you connect ChatGPT, Claude, or Gemini, or works with Ollama, LM Studio, MLX, or your own model file.
-2. **Choose screen access.** Pick **Turn on screen memory** to remember work across windows, **Only when I ask** for a one-time look when you press the shortcut, or **Keep it off**. You can change or pause this anytime in **Sources** or the menu bar.
+1. **Choose a model.** Beside suggests a local model based on your Mac’s memory, starting at 8 GB. You can also sign in with ChatGPT, enter a provider API key for Claude or Gemini, or use an existing local model.
+2. **Choose screen access.** Pick **Turn on screen memory** to remember work across windows, **Only when I ask** for a one-time look when you press the shortcut, or **Keep it off**. A one-time look stays in memory for up to ten minutes. Your question, answer and quoted line can still appear in the chat. You can change or pause screen access in **Sources** or the menu bar.
 
 ## Asking from any app
 
@@ -17,11 +17,13 @@ Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, 
 - **Read aloud:** Click **Speak** under a reply to hear it with a Mac voice.
 - **Quiet suggestions:** When screen memory and suggestions are on, a small dot appears in the menu bar during a pause in typing if Beside spots a matching note, error, reply draft, or upcoming meeting. Dismissing a suggestion hides repeats for seven days.
 
+For a sense of the wait, one saved-note answer took 5.2 seconds on a 48 GB M4 Pro in the 1.4.20 evaluation. Longer histories took tens of seconds. [Local timings, answer quality and examples of misses](performance.md)
+
 ## Choosing what Beside remembers
 
 Open **What Beside knows → Sources** to turn each source on or off:
 
-- **Screen memory:** Pick specific apps, specific websites, or **All displays** (optional toggle to include other open windows in local answers). Screen history expires after 30 days, and optional previews expire after 24 hours.
+- **Screen memory:** Pick specific apps, specific websites, or **All displays**. An optional setting includes other open windows in local answers. Beside cleans up screen text older than 30 days and previews older than 24 hours when it runs.
 - **Notes and Mail:** Import Apple Notes or exported Apple Mail folders so Beside can search them even when those apps are closed. Removing an import also clears its quotes from saved chats.
 - **Folders:** Pick folders on your Mac to search local text, Markdown, PDF, Word, and spreadsheet files.
 - **Calendar and Meetings:** Turn on upcoming meeting briefs, or use **Record a meeting** (macOS 15+) for local transcripts and action items.
@@ -32,18 +34,19 @@ New notebooks live in `~/Beside`. Upgrades reopen your existing notebook in its 
 
 - **Encrypted database (`.beside/moments.db`):** Stores floating chats, saved screen passages, imports, and search indexes. Its key lives in your macOS Keychain.
 - **Plain Markdown (`desk/` and `scroll/`):** Stores notebook chats, preferences, relationships, dated memories, and reusable skills so you can read or edit them in any text editor.
-- **Optional files:** Daily screen copies (off by default) and meeting recordings live inside `.beside/` and can be managed or cleared from Settings.
+- **Optional files:** Daily screen journals (off by default) and meeting recordings are ordinary files inside `.beside/`. A notebook export is a readable ZIP at the location you choose.
 
-Forgetting a passage, import, or memory also removes what Beside derived from it.
+When you remove a Notes or Mail import, Beside removes its passages and cleans up quotations, replies and follow-up rewrites that used them in saved floating chats. Forgetting a screen or letting it expire does the same for that screen. Beside keeps your own questions, unrelated turns and quotations still supported by another source. Retiring a preference ends its use as a current preference and preserves its dated history. Original notes and email, earlier exports, backups and copies you already shared remain under their owners’ control.
 
 ## Models, web search, and cloud sharing
 
-Beside runs on your Mac by default.
+Choosing **On-device** keeps model inference on your Mac. Public lookups and model downloads use the network independently of that choice.
 
-- **Web search:** Current public questions look up public pages automatically (using Exa, Brave if configured, or DuckDuckGo) without attaching your private notes.
-- **Optional cloud models:** You can connect a cloud account or API key in Settings. Nothing is sent until you explicitly enable cloud sharing, and private memories stay on your Mac. Beside uses a local model for imported Notes and Mail, Messages drafts and documents from your folders. The cloud can use permitted screen passages and the profile you share.
-  - **Mask identifying text** swaps names, emails, phone numbers, and home paths for temporary aliases before sending and restores them locally, while keeping images on your Mac.
-  - **Tinfoil** runs through a verified confidential compute router.
+- **Public search.** A current public question can send its search terms to Exa or a fallback (Brave if configured, then DuckDuckGo). Exa can also receive a public result URL to fetch the page. Private-looking queries are filtered. The search service sees the terms it receives.
+- **Destination weather.** With forecasts enabled, a supported baggage question can send the arrival airport’s rounded coordinates to Open-Meteo. Beside picks the travel date locally. Your packing list stays on your Mac.
+- **Cloud answers.** When you enable a provider for the floating assistant, it can receive the question you type, eligible profile memories and permitted screen content. An image-capable provider can receive a screen image when a visual question uses one. Imported Notes and Mail, Messages drafts, the open-window list and files from your folders are local-only sources. An allowed screen or a question you type can itself contain personal information.
+- **Mask identifying text.** For cloud-assisted replies, this option keeps images local, substitutes temporary aliases for recognized names, email addresses, phone numbers and home paths, and redacts recognized secrets. A provider still receives the surrounding text, which can identify a person or project.
+- **Other connections.** Tinfoil processes text remotely after Beside verifies its confidential router. Notebook provider options can separately authorize typed questions, eligible background work or image generation. Downloading a recommended model contacts its publisher. Official builds can check the signed model list weekly while idle.
 
 ## Teaching preferences and sharing with other tools
 
@@ -52,8 +55,8 @@ Click **Correct** under any answer to teach Beside how you prefer things done. Y
 In **Connections**, you can connect tools like **ChatGPT Work mode (Codex)**, **Claude Code**, **Claude Desktop**, and **Cursor** over a local connection on your Mac:
 
 - Choose exactly which sections each tool can read (for example, sharing **How you decide** while leaving **People** unchecked).
-- Every tool gets its own revocable token and shows up in **Recent activity** so you can inspect what it read.
-- Automatic replies stay off unless you allow them, and even then only activate after at least 20 reviewed practice trials pass your confidence threshold.
+- Every tool gets its own revocable token and shows up in **Recent activity** so you can inspect what it read. A connected tool can send what it reads to its own model or store a copy.
+- **Answer for me** requires your permission, at least 20 reviewed predictions for that agent with the same question, choices and sharing scope, and a score meeting your confidence threshold. Other questions wait for you.
 
 ## Troubleshooting
 
