@@ -1476,6 +1476,9 @@ test('resume the publisher’s real GGUF download and seal a decision without an
       if (op === 'modelDownloadStatus') {
         const progress = await reader!.rpc(op, args);
         steps.push(progress.bytes);
+        // This case represents a first installation. A model in the developer's
+        // other notebook would legitimately offer Use instead of Resume.
+        for (const choice of progress.choices) choice.installedCopy = false;
         return progress;
       }
       try {
@@ -1501,9 +1504,9 @@ test('resume the publisher’s real GGUF download and seal a decision without an
     await page
       .getByRole('button', {name: 'Use a model on this Mac', exact: true})
       .click();
-    await page.getByRole('button', {name: /^Resume .* download$/}).click();
+    await page.getByRole('button', {name: 'Resume', exact: true}).click();
     await expect(
-      page.getByRole('progressbar', {name: 'Local model download'}),
+      page.getByRole('progressbar', {name: 'Model download'}),
     ).toBeVisible();
     await expect(page.getByText('Ready to think on this Mac.')).toBeVisible({
       timeout: 1500000,
@@ -1511,13 +1514,16 @@ test('resume the publisher’s real GGUF download and seal a decision without an
     expect(steps).toContain(offset);
     expect(steps.some(n => n > offset)).toBeTruthy();
     await page.getByRole('button', {name: 'Continue', exact: true}).click();
-    await expect(page.getByLabel('Desk sheet')).toBeVisible();
+    await expect(page.getByRole('navigation', {name: 'Workspace sections'})).toBeVisible();
     await page.reload();
+    await page.getByRole('button', {name: 'Chat', exact: true}).click();
     await page
       .getByLabel('Desk sheet')
       .fill('Should I sketch the cover first or start painting right away?');
     await page.getByRole('button', {name: 'Test Beside’s guess'}).click();
-    await page.getByRole('button', {name: 'Open sealed guess'}).click();
+    const sealedGuess = page.getByRole('button', {name: 'Open sealed guess'});
+    await expect(sealedGuess).toBeVisible({timeout: 90000});
+    await sealedGuess.click();
     await page
       .getByLabel('Your decision')
       .fill('I will sketch the cover first.');
