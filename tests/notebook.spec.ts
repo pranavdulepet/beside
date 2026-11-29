@@ -553,6 +553,20 @@ test.describe('website walkthroughs', () => {
     await expect(page.getByRole('button', {name: 'Play Guidance walkthrough'})).toBeVisible();
   });
 
+  test('changing walkthroughs keeps the same widescreen frame', async ({page}) => {
+    await page.setViewportSize({width: 1100, height: 850});
+    await page.goto('/website/index.html');
+    const player = page.locator('video');
+    const first = await player.boundingBox();
+    expect(first).toBeTruthy();
+    for (const [title] of demos) {
+      await page.getByRole('tab', {name: title}).click();
+      const frame = await player.boundingBox();
+      expect(frame!.width).toBeCloseTo(first!.width, 0);
+      expect(frame!.height).toBeCloseTo(frame!.width * 9 / 16, 0);
+    }
+  });
+
   test('desktop recordings play, seek and reopen the selected tab', async ({
     page,
   }) => {
@@ -752,9 +766,9 @@ test.describe('website walkthroughs', () => {
         'src',
         /^media\/guidance\.gif(?:\?|$)/,
       );
-      expect(
-        await animation.evaluate((img: HTMLImageElement) => img.naturalWidth),
-      ).toBe(1024);
+      await expect.poll(() => animation.evaluate((img: HTMLImageElement) =>
+        [img.naturalWidth, img.naturalHeight],
+      )).toEqual([960, 540]);
       await page.getByRole('tab', {name: 'Writing'}).tap();
       await expect(animation).toBeHidden();
     });

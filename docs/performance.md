@@ -68,19 +68,20 @@ We evaluated the full local pipeline on two stratified 14-question LongMemEval-S
 
 | Evaluation set | Answerable right | Missing info declined | Overall accuracy | Supporting source shown |
 | --- | ---: | ---: | ---: | ---: |
-| **Beside + saved history (comparison set)** | **10 / 12** (83.3%) | **2 / 2** | **12 / 14 (85.7%)** | 8 / 12 |
+| **Beside + saved history (comparison set)** | **10 / 12** (83.3%) | **2 / 2** | **12 / 14 (85.7%)** | 10 / 12 |
 | Empty notebook control (same questions) | 0 / 12 (0.0%) | 2 / 2 | 2 / 14 (14.3%) | 0 / 12 |
 | **Beside + saved history (separate dev set)** | **7 / 12** (58.3%) | **2 / 2** | **9 / 14 (64.3%)** | 11 / 12 |
 
 - **Reference range (what is good vs. bad):** On full LongMemEval-S (500 questions), feeding raw chat logs straight into cloud **GPT-4o** scores around **~60%**, while dedicated cloud memory pipelines such as **Zep** typically land around **~64–71%** depending on the reader model and judge.
-- **Honest scope:** 14 questions per set is a small spot-check, not the full 500-question benchmark, and one comparison failure guided a retrieval fix (making the 12/14 run a regression check rather than a blind benchmark). The meaningful signal is that a **local 11.7 GB 3-bit model** paired with Beside’s retrieval lands squarely in the **~64–86%** range on real multi-session histories — versus **0/12** without the notebook.
-- **Real misses:** On the comparison set, Inkling missed a preference for medical-imaging research, rounded a 7-to-10-day span to “about two weeks,” and omitted a source link on one correct store-discount reply. On the dev set, one miss quoted “on your 18th birthday” yet still stated the age was unknown.
+- Each saved-history set has 14 questions. One comparison case guided development. The independent development set scored 9/14. The empty notebook answered none of the 12 questions that needed personal history.
+- On the comparison set, Inkling missed a preference for medical-imaging research and rounded a 7-to-10-day span to “about two weeks.” On the dev set, it quoted “on your 18th birthday” yet still stated the age was unknown.
 
 ### Grounding, multi-source & proactive checks
 
 | Suite | Result | What it verifies |
 | --- | ---: | --- |
 | **Workshop multi-source checks** | **6 / 6 (100%)** | Correct answers and source attribution across Apple Notes, Mail exports, screen text, mixed sources, missing keyholder abstention, and flagging conflicting undated records. |
+| **Receipt below six earlier matches** | **1 / 1** | Beside found the $5.00 parking payment and quoted the original line. Searching only the first six matches missed the amount. |
 | **Targeted ownership & temporal checks** | **5 / 5 (100%)** | Superseding corrected inventory counts, ignoring a neighbor’s count, out-of-order dated updates, historical “as of” counts, and abstaining when location is unknown. |
 | **Proactive menu-bar suggestions** | **4 / 5 recall · 5 / 5 quiet (0% false positives)** | Surfacing the matching saved note on relevant captured screens while staying completely silent on all five unrelated screens. Missed one pantry note. |
 
@@ -93,11 +94,10 @@ For proactive desktop help, **0% false positives** matters more than 100% recall
 | Task | Time to first words | Complete answer | How it feels |
 | --- | ---: | ---: | --- |
 | **Exact line from a saved screen** *(deterministic, no LLM)* | — | **48–50 ms** | Instant (below ~100 ms perception threshold) |
-| **Single saved note** *(warm local Inkling)* | **3.4 s** | **3.9 s** | Fast for local 48-effective-layer inference |
-| **Workshop multi-source checks** *(6 warm cases)* | **2.8–4.4 s** | **3.9–6.4 s** | Interactive for everyday desk lookups |
-| **Long multi-session history** *(14 cold-process runs)* | **12.1 s** median | **14.9 s** median *(47.6 s max)* | Noticeably slow when cold + long transcripts |
+| **Single saved note** *(warm local Inkling)* | **3.4 s** | **4.0 s** | A few seconds to find the tray number and show its source |
+| **Workshop multi-source checks** *(6 warm cases)* | **2.7–10.2 s** | **3.5–12.0 s** | The slowest case checked for a keyholder the records never named |
+| **Long multi-session history** *(14 cold-process runs)* | **12.8 s** median | **16.3 s** median *(50.2 s max)* | Noticeably slow when cold + long transcripts |
 
-- **What is good:** Exact screen quotes land in ~50 ms without touching the model, and warm single-note/multi-source lookups finish in 4–6 seconds locally.
-- **What is slow:** Cold multi-session queries take 12–15 seconds median (up to 47.6 s worst case). Each LongMemEval test spawns a fresh notebook and model process and runs Inkling’s 3× looped layers over long retrieved conversation logs. During normal interactive use, Beside keeps the local server warm and prefills the static system prompt while you type to avoid that cold penalty.
+The six workshop answers took a median of 5.2 seconds on the release build. The long-history benchmark used the recall candidate and started a fresh notebook and model process for each question. Its median was 16.3 seconds, with a slowest answer of 50.2 seconds.
 
-[Answers and timings](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.24/Beside-answer-evaluation.zip) · [Comparison data and scoring](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.24/Beside-evaluation-comparisons.zip) · [Run the checks](development.md#evaluate-retrieval)
+[Recall answers and timings](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.27/Beside-adaptive-recall-evaluation.zip) · [Comparison data and scoring](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.24/Beside-evaluation-comparisons.zip) · [Run the checks](development.md#evaluate-retrieval)
