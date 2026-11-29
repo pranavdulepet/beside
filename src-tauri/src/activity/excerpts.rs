@@ -146,7 +146,7 @@ fn counted_subject(line: &str, subject: &HashSet<String>) -> Option<usize> {
 
 // End a sentence at punctuation followed by whitespace. This leaves decimals,
 // URLs and times intact and lets the model quote the original statement.
-fn sentences(line: &str) -> impl Iterator<Item = &str> {
+pub(super) fn sentences(line: &str) -> impl Iterator<Item = &str> {
     let mut start = 0;
     line.match_indices(['.', '?', '!'])
         .filter_map(|(index, punctuation)| {

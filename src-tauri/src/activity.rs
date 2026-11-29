@@ -976,6 +976,11 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
         .filter(|m| !VALUE.find_iter(question).any(|q| q.as_str() == m.as_str()));
     let words = conversation::words(answer);
     let prompt = conversation::words(question);
+    // The lead gives the answer. Later sentences can mention superseded values
+    // while explaining it, so use the lead to choose between admissible quotes.
+    let lead = excerpts::sentences(answer.trim()).next().unwrap_or("");
+    let mut lead_details = conversation::words(lead);
+    lead_details.retain(|word| !prompt.contains(word));
     let lower = answer.to_lowercase();
     let numbers: std::collections::HashSet<_> = NUMBER.find_iter(answer).map(|m| m.as_str()).collect();
     hits.iter().filter_map(|hit| {
@@ -995,7 +1000,7 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
                         && evidence.intersection(&prompt).filter(|w| w.chars().any(char::is_alphabetic)).take(2).count() == 2
                 });
                 (exact_value || (numeric_reply.is_none() && (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))))
-                    .then_some(((quoted, numeric, overlap), line))
+                    .then_some(((lead_details.intersection(&evidence).count(), quoted, numeric, overlap), line))
             }).max_by_key(|(score, _)| *score)?;
         Some(json!({"id":hit["id"],"title":hit["title"],"label":hit["label"],"stamp":hit["stamp"],"quote":line}))
     }).collect()
@@ -1011,6 +1016,16 @@ fn a_number_only_reply_can_show_its_line_without_matching_part_of_a_different_ti
     let sources = receipts(&rows, question, "14:20");
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0]["quote"], rows[0]["body"]);
+}
+
+#[cfg(test)]
+#[test]
+fn receipt_quotes_the_answer_before_its_historical_explanation() {
+    let body = "I owned two lanterns.\nI now own seven lanterns.\nFor the archive: I used to own two lanterns when I first moved here.";
+    let note = json!({"id":"equipment","title":"Equipment journal","body":body});
+    let answer = "Seven lanterns. The journal notes you now own seven after owning two, and the archive line about owning two is historical.";
+    let sources = receipts(&[note], "How many lanterns do I own?", answer);
+    assert_eq!(sources[0]["quote"], "I now own seven lanterns.");
 }
 
 // Keep IDs for forgetting an uncited paraphrase without displaying an
