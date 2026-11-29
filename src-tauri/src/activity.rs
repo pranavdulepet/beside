@@ -3741,13 +3741,23 @@ fn guide_answer(
         output["draftTarget"] = json!(line);
         output["styleCount"] = json!(point["style"].as_array().map(Vec::len).unwrap_or(0));
     }
-    for (hit, passage) in hits.iter_mut().zip(&passages) {
-        hit["body"] = passage["text"].clone();
-    }
+    // Use the passages from the actual prompt, including the compact list and draft forms.
+    let field = if list_read { "saved_lists" } else { "earlier_passages" };
+    let mut admitted = input[field].as_array_mut().map(std::mem::take).unwrap_or_default();
     if output["brain"]["mode"] == "cloud" {
-        hits.retain(|hit| crate::brain::shareable_passage(&settings, hit));
+        crate::brain::cloud_passages(&settings, &mut admitted);
     }
-    output["sources"] = json!(receipts(&hits, q, &answer));
+    if opts.requires_image && output["usedVisual"] != true {
+        admitted.clear();
+    }
+    hits.retain_mut(|hit| {
+        let Some(passage) = admitted.iter().find(|p| p["id"] == hit["id"]) else { return false };
+        hit["body"] = passage["text"].clone();
+        true
+    });
+    let sources = receipts(&hits, q, &answer);
+    output["sourceInputs"] = json!(uncredited_inputs(&sources, hits.iter()));
+    output["sources"] = json!(sources);
     output["webSources"] = json!(pages
         .iter()
         .zip(public.iter())

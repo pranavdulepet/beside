@@ -446,6 +446,8 @@ fn with_target<T>(
 }
 
 #[cfg(test)]
+mod forget_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

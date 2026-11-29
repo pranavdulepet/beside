@@ -351,7 +351,11 @@ fn reconcile_sources(
     for turn in turns.iter_mut() { bind_legacy(db, turn)?; }
     super::history::bind_legacy(turns);
     let mut earlier: HashSet<String> = HashSet::new();
+    let no_prior_quotes = HashSet::new();
     for turn in turns {
+        // Tracked turns record the earlier inputs their model actually received.
+        // Only legacy turns need to infer a dependency from repeated wording.
+        let prior_quotes = if turn["historyTracked"] == true { &no_prior_quotes } else { &earlier };
         // Uncited model inputs use the same deletion policy as visible receipts.
         // They only carry IDs and must never become visible citations.
         let inputs = turn.as_object_mut().and_then(|t| t.remove("sourceInputs"));
@@ -390,7 +394,7 @@ fn reconcile_sources(
                     if let Some(q) = obj
                         .get(field)
                         .and_then(Value::as_str)
-                        .filter(|q| !q.is_empty() && earlier.iter().any(|line| line.contains(*q)))
+                        .filter(|q| !q.is_empty() && prior_quotes.iter().any(|line| line.contains(*q)))
                     {
                         lost.insert(q.to_owned());
                         obj.remove(field);
@@ -404,14 +408,14 @@ fn reconcile_sources(
         let answer = turn["answer"].as_str().unwrap_or("").trim();
         // Short wording like a gate number can be a full quoted reply.
         // Only carry it forward when the answer marks it as a quotation or repeats it alone.
-        if !independent && !earlier.is_empty() {
+        if !independent && !prior_quotes.is_empty() {
             for fragment in INLINE_QUOTE
                 .captures_iter(answer)
                 .filter_map(|c| c.iter().skip(1).flatten().next().map(|m| m.as_str()))
             {
-                if earlier.contains(fragment)
+                if prior_quotes.contains(fragment)
                     || (fragment.split_whitespace().count() >= 3
-                        && earlier
+                        && prior_quotes
                             .iter()
                             .any(|line| literal_spans(line, fragment).next().is_some()))
                 {
@@ -420,7 +424,7 @@ fn reconcile_sources(
             }
         }
         lost.extend(
-            earlier
+            prior_quotes
                 .iter()
                 .filter(|q| {
                     q.split_whitespace().count() >= 3 || (!independent && q.as_str() == answer)
