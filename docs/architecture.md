@@ -1,164 +1,152 @@
 # How Beside Works
 
-Most desktop AI tools live in a browser tab or an isolated chat window. They forget what you were looking at five minutes ago, ask for the same preferences every session, and force an awkward tradeoff: either ship your screen and notes to a cloud API, or run a local model that feels slow and loses track of context.
+Most desktop AI tools sit in a browser tab or a separate chat window. Because of that, they do not know what you were looking at a few minutes ago, and they tend to ask for the same preferences every time you start a new conversation. On top of that, users usually have to choose between sending screen context and notes to a cloud API or running a local model that is slow to start and loses track of long conversations.
 
-Beside is an attempt to solve that tradeoff directly on an Apple silicon Mac. You press **⌥⇧Space** in any app to ask about what is on your screen or what you read earlier, get quiet suggestions during pauses in typing when something matches your notes, and build a personal memory over time in plain files you own. Other tools like Claude Code, Codex, and Cursor can read selected slices of that memory locally over MCP.
+Beside is built for Apple silicon Macs to handle this locally by default. Pressing **⌥⇧Space** in any app opens a small floating sheet that can read the current window or pull from earlier screens and notes. Over time, Beside stores preferences and personal context in plain files on your Mac, and other tools like Claude Code, Codex, and Cursor can read selected sections of that memory locally over MCP.
 
-This post walks through the main engineering and applied-AI decisions behind Beside, what actually moved the needle in practice, and where the current design still has real limitations.
+This document explains how Beside is put together, why the memory and local inference layers are structured this way, and where the current design still has limitations.
 
----
+## System overview
 
-## 1. The System at a Glance
-
-Beside is a Tauri v2 desktop app split into three layers:
+Beside is a Tauri v2 desktop app divided into three parts:
 
 ```text
 React + Vite UI (src/)
-  ├── Floating sheet (⌥⇧Space)     — quick asks, pointers, voice, suggestions
-  └── Notebook window              — Memory, Connections, Chat, Settings
-            │  single Tauri command + streaming events
-            ▼
+  Floating sheet (⌥⇧Space): quick questions, screen pointers, voice, suggestions
+  Notebook window: Memory, Connections, Chat, Settings
+            |  single Tauri command + streaming events
+            v
 Rust Core (src-tauri/src/)
-  ├── Storage & encryption         — SQLCipher moments.db + macOS Keychain + Git-backed Markdown
-  ├── Memory & retrieval           — 5-layer context, FTS5 + sqlite-vec hybrid search, idle compaction
-  ├── Inference & tool loop        — bundled llama-server, Ollama/LM Studio/MLX, optional cloud + privacy bridge
-  └── Local MCP server             — Unix socket stdio relay + scoped agent auth
-            │  C FFI (static lib)
-            ▼
+  Storage: SQLCipher moments.db, macOS Keychain, local Git-backed Markdown
+  Memory and retrieval: five context layers, FTS5 + sqlite-vec search, idle compaction
+  Inference and tools: bundled llama-server, Ollama/LM Studio/MLX, optional cloud + privacy bridge
+  MCP server: local Unix socket relay and scoped agent tokens
+            |  C FFI (static library)
+            v
 Objective-C macOS Bridges (src-tauri/*.m)
-  └── ScreenCaptureKit, Vision OCR, Accessibility tree + overlay, SFSpeechRecognizer, EventKit, NaturalLanguage
+  ScreenCaptureKit, Vision OCR, Accessibility tree and overlay, SFSpeechRecognizer, EventKit, NaturalLanguage
 ```
 
-The split is deliberate. React handles presentation and nothing else. Rust owns database locking, key management, retrieval, prompt construction, sidecar lifecycles, and privacy checks. Seven small Objective-C modules call Apple's native frameworks directly instead of shelling out to scripts or polling fragile AppleScript wrappers.
+The frontend only renders the UI and streams updates from Tauri events. Rust handles database locking, encryption keys, retrieval, prompt construction, sidecar processes, and privacy checks. Seven small Objective-C files call Apple frameworks directly through C FFI so screen capture, OCR, Accessibility reads, voice input, and calendar lookup do not rely on external scripts.
 
-Everything lives inside `~/Beside`. Operational state (screen history, search indexes, floating chats, audit logs) sits in a SQLCipher-encrypted SQLite database (`.beside/moments.db`) whose 32-byte key lives in macOS Keychain. The durable preferences and memories you approve are mirrored to plain Markdown under `scroll/` (versioned with local Git) and `desk/`, so you can inspect, edit, or delete them in any text editor.
+All notebook data is stored inside `~/Beside`. Operational state (screen history, search indexes, floating chats, and audit logs) lives in `.beside/moments.db`, which is encrypted with SQLCipher using a 32-byte key stored in macOS Keychain. Approved preferences and memories are mirrored to plain Markdown under `scroll/` (tracked in a local Git repository with hooks disabled) and `desk/`, so everything stays readable and editable outside the app.
 
----
+## Memory and retrieval
 
-## 2. Five Layers of Memory (and Why We Avoid LLM Summaries)
+Putting all context into a single vector store or summarizing old turns with an LLM causes two issues in practice. Vector search by itself misses exact filenames, error codes, and proper nouns. Summarization causes drift over time because once a model paraphrases a constraint, number, or preference slightly wrong, later turns treat that summary as ground truth.
 
-A common mistake in personal AI apps is stuffing everything into one vector store or summarizing old chat turns with an LLM. Vector-only search misses exact filenames, error codes, and proper nouns. Summary-based memory quietly drifts over time: once a model paraphrases a deadline, constraint, or preference slightly wrong, that hallucination gets treated as ground truth in every future turn.
+Instead, Beside separates context into five layers based on how long each piece of information should last and how strictly it needs to be verified.
 
-To avoid both failure modes, Beside separates context into five layers based on how long it should live and how strictly it needs to be verified.
+### Ephemeral screen context
 
-### Layer 1: Ephemeral screen and workspace context
+When screen memory is enabled, a background loop ([activity.rs](../src-tauri/src/activity.rs)) polls the frontmost window roughly every 250 ms using `ScreenCaptureKit`, Apple Vision OCR, and the Accessibility tree. When the active window changes, it captures immediately and schedules one follow-up capture 550 ms later so editors and browsers have time to finish rendering. While you stay in the same window, capture slows down to once every 5 seconds.
 
-When screen memory is on, a background thread ([activity.rs](../src-tauri/src/activity.rs)) checks the frontmost window every ~250 ms via `ScreenCaptureKit`, Apple Vision OCR, and the Accessibility tree. When you switch windows, it captures immediately and schedules one 550 ms follow-up sample so editors and browsers finish painting before text is read. While you stay in the same window, polling drops to every 5 seconds.
+When you ask a question, Beside skips running synchronous OCR if the most recent capture is less than 15 seconds old. This keeps OCR out of the critical path for time-to-first-token (TTFT). In **Only when I ask** mode, the snapshot captured on `⌥⇧Space` is held in RAM for up to 10 minutes and is never written to SQLite.
 
-At ask time, Beside skips synchronous OCR unless the latest observation is at least 15 seconds stale. That keeps OCR off the critical path for time-to-first-token (TTFT). If you use **Only when I ask** mode, the snapshot captured on `⌥⇧Space` lives only in RAM with a 10-minute expiry and is never written to SQLite.
+### Hybrid episodic search
 
-### Layer 2: Hybrid episodic retrieval (FTS5 + `sqlite-vec`)
+Saved screen passages and imported Apple Notes or Mail messages are indexed in both SQLite FTS5 (`porter unicode61`, with weights of 3 for title, 2 for source, and 1 for body) and a `sqlite-vec` (`vec0`) table storing 192-dimensional `f32` vectors partitioned by embedding space.
 
-Saved screen passages and imported Notes/Mail are indexed in two places at once: an SQLite FTS5 index (`porter unicode61`, weighting title 3x, source 2x, body 1x) and a `sqlite-vec` (`vec0`) table storing 192-dimensional `f32` vectors partitioned by embedding space.
+At query time, Beside runs lexical search (BM25) and vector nearest-neighbor search (`k = 64`, L2 distance below `0.78`), then merges the top 16 results from each list using Reciprocal Rank Fusion ([activity/vectors.rs](../src-tauri/src/activity/vectors.rs)):
 
-At query time, Beside runs both lexical search (BM25) and nearest-neighbor vector search (`k = 64`, L2 distance `< 0.78`), then combines the top 16 from each using Reciprocal Rank Fusion ([activity/vectors.rs](../src-tauri/src/activity/vectors.rs)):
+$$
+\mathrm{score}(i) = \sum_{L \in \{\mathrm{lexical},\, \mathrm{semantic}\}} \frac{1}{61 + \mathrm{rank}_L(i)}
+$$
 
-$$\text{score}(id) = \sum_{L \in \{\text{lexical},\,\text{semantic}\}} \frac{1}{61 + \text{rank}_L(id)}$$
+where $\mathrm{rank}_L(i)$ is the zero-based position of passage $i$ in list $L$.
 
-Out of the box, Beside uses Apple's built-in `NaturalLanguage` sentence embeddings so search works immediately with zero extra download. Users can optionally install **EmbeddingGemma 300M** (`Q8_0`, 334 MB) in Settings, which runs offline through a dedicated loopback `llama-server --embedding --pooling mean` process (~0.6 s cold load, ~7 ms warm embedding on Apple silicon).
+By default, Beside uses Apple's built-in `NaturalLanguage` sentence embeddings so search works without downloading an extra model. If a user installs **EmbeddingGemma 300M** (`Q8_0`, 334 MB) in Settings, Beside runs it offline through a separate loopback `llama-server --embedding --pooling mean` process. On Apple silicon, that embedding server takes about 0.6 s to load cold and about 7 ms per warm embedding.
 
-Because `vec0` stores fixed-width 192-dim vectors regardless of whether the encoder is Apple NL or 768-dim EmbeddingGemma, dense outputs pass through a deterministic sparse Johnson-Lindenstrauss projection (three signed SplitMix64 probes per input coordinate, then L2 normalization). To keep foreground queries from ever stalling on a cold embedding server, ask-time retrieval always calls the embedder with `warm_only = true`: if EmbeddingGemma is cold, Beside answers immediately using Apple's native vector partition and warms the dense embedder in the background. While the Mac is idle, a background worker backfills older rows into the dense space in 24-row batches.
+Because `vec0` stores fixed 192-dimensional vectors across both encoders, 768-dimensional outputs from EmbeddingGemma are compressed using a deterministic sparse Johnson-Lindenstrauss projection (three signed SplitMix64 probes per coordinate followed by L2 normalization). Foreground queries always call the embedder with `warm_only = true`. If the dense embedder is cold, Beside answers immediately using Apple's native vector partition and warms EmbeddingGemma in the background. When the Mac is idle, a background worker backfills older passages into the dense space in batches of 24 rows.
 
-### Layer 3: Pointer-based compaction for long chats
+### Pointer-based compaction for long chats
 
-In floating conversations longer than 8 turns ([floating_chats/task_context.rs](../src-tauri/src/floating_chats/task_context.rs)), Beside keeps the 8 most recent turns verbatim and compacts older turns into at most 16 pointers. Each pointer is a `{turn, line, hash}` struct referencing a specific line in an earlier encrypted turn along with its SHA-256 digest.
+In floating chats that go past 8 turns ([floating_chats/task_context.rs](../src-tauri/src/floating_chats/task_context.rs)), the 8 most recent turns stay verbatim in context and older turns are compacted into at most 16 pointers. Each pointer stores a turn ID, a line index, and the SHA-256 hash of that line.
 
-During idle compaction, the model is constrained by JSON schema to return only integer line indices (`retain: integer[]`). It is never allowed to rewrite or summarize the text itself. When a later turn loads working context, Beside resolves each pointer against the stored turn and re-checks the SHA-256 digest. Explicit user updates ("actually, X is now Y") retire older pointers for that subject so stale instructions do not linger.
+During idle compaction, the model is restricted by JSON schema to output only integer line indices (`retain: integer[]`). It cannot rewrite or paraphrase earlier messages. When a later turn loads working context, Beside looks up each line in the original encrypted turn and checks the SHA-256 hash before including it. If the user explicitly updates a value or constraint ("actually, X is now Y"), earlier pointers for that subject are retired.
 
-### Layer 4: Temporal personal memory
+### Temporal personal memory
 
-Personal facts decay at different speeds. Saying "I'm at the airport today" should expire quickly, a project preference might matter for a month, and a writing habit can stay relevant for a year. [memory.rs](../src-tauri/src/memory.rs) assigns extracted notes one of three temporal scales:
+Different facts stay valid for different lengths of time. A note about where you are today should expire quickly, a project note might be relevant for a few weeks, and a writing preference can stay relevant for months. [memory.rs](../src-tauri/src/memory.rs) assigns extracted notes to one of three scales:
 
-| Scale | Examples | Expiry | Decay half-life |
+| Scale | Examples | Expiry | Half-life |
 | --- | --- | --- | --- |
 | `moment` | "today / tomorrow I am..." | 2 days | 2 days |
 | `phase` | `project/*` | 35 days | 21 days |
 | `trait` | `home`, `person/*`, `preference/*` | Until superseded or closed | 120 days |
 
-One subtle bug we had to design around is **preference resurrection**. Suppose you once said "keep updates detailed", later changed it to "keep updates to three bullets", and later retired that rule because the project ended. If retiring the newer note simply deletes it, the older note becomes active again. To prevent that, `memory::timeline` groups notes by topic sorted by `(validFrom, learnedAt, id)` and caps every older note's `validUntil` at its immediate successor's `validFrom`, even if that successor is later closed.
+One issue with temporal notes is that retiring a newer preference should not bring back an older one. For example, if you once preferred detailed updates, later changed to three-bullet updates, and eventually closed that preference, deleting the newer note naively would reactivate the old one. To prevent this, `memory::timeline` groups notes by topic ordered by `(validFrom, learnedAt, id)` and caps every earlier note's `validUntil` at its immediate successor's `validFrom`, even if that successor is later closed.
 
-At query time, active memories matching the prompt are ranked and capped at the top 8:
+When assembling context for a query, active memories matching the prompt are scored and truncated to the top 8:
 
-$$\text{score} = 4 \cdot \text{overlap} + \ln(1 + \min(\text{repeat\_days}, 6)) + 2 \cdot \text{importance} + 0.5^{\,\text{age\_days} / \text{half\_life}}$$
+$$
+\mathrm{score} = 4v + \ln\bigl(1 + \min(d, 6)\bigr) + 2w + 0.5^{a / h}
+$$
 
-This balances lexical relevance, whether a habit showed up across multiple distinct days, explicit user importance, and time decay.
+where $v$ is the token overlap with the query, $d$ is the number of distinct days the memory appeared, $w$ is its importance weight, $a$ is its age in days, and $h$ is the decay half-life for its temporal scale.
 
-### Layer 5: Git-backed profile and holdout-evaluated learning
+### Git-backed profile and holdout evaluation
 
-Approved preferences live in six plain Markdown files under `scroll/` (`deciding.md`, `writing.md`, `words.md`, `goals.md`, `facts.md`, `people/relationships.md`), committed to a local Git repo with hooks disabled (`core.hooksPath=/dev/null`).
+Approved rules live in six Markdown files under `scroll/` (`deciding.md`, `writing.md`, `words.md`, `goals.md`, `facts.md`, and `people/relationships.md`). When Beside extracts candidate preferences from past conversations while the Mac is idle ([jobs.rs](../src-tauri/src/jobs.rs), [engine.rs](../src-tauri/src/engine.rs)), it splits behavioral examples into a `train` set and a held-out `test` set. Candidate rules are generated from `train` and evaluated with blind predictions on `test`, graded from 0 to 3 against what you actually wrote or chose (using a `root ::= [0-3]` GBNF grammar on local Inkling runs). A candidate update is only promoted when held-out accuracy improves without regressions.
 
-When Beside extracts candidate preferences from past conversations in the background ([jobs.rs](../src-tauri/src/jobs.rs), [engine.rs](../src-tauri/src/engine.rs)), it splits behavioral examples into a `train` set and a held-out `test` set. Candidate rules are drafted from `train`, then evaluated via blind predictions on `test` graded `0..3` against what you actually wrote or chose (using a `root ::= [0-3]` GBNF grammar on local Inkling runs). A candidate update is only promoted when held-out accuracy improves without regressions.
+## Local inference and caching on Apple silicon
 
----
+For a shortcut-triggered assistant, latency is mostly determined by prompt prefill rather than decode speed. Decoding a short answer at 30 to 60 tokens per second feels fast once text starts appearing, whereas waiting several seconds before the first token arrives breaks the flow of using a floating panel.
 
-## 3. Making Local Inference Feel Fast on Apple Silicon
+Beside bundles a pinned `llama.cpp` (`b12633`, arm64 Metal) server ([bundled.rs](../src-tauri/src/bundled.rs)) bound only to `127.0.0.1` on an ephemeral port with a per-launch `0600` API key file. On Macs with 32 GB or more of memory, the default local model is **Inkling 2 Mini** (`IQ3_XXS`, 11.66 GB, with an optional 639 MB vision projector). On 16 GB Macs, it defaults to **Gemma 4 12B** (`Q4_0`, 6.98 GB). Beside also detects local Ollama (`:11434`), LM Studio (`:1234`), and MLX (`:8080`) servers.
 
-Running a capable local model on a laptop is mostly a prefill problem. Decoding short companion replies at 30–60 tok/s feels snappy once the first token arrives; waiting 7 seconds before anything prints makes a floating shortcut unusable.
+Inkling 2 Mini uses a looped MoE architecture: 24 physical layers where layers 6 through 17 loop 3 times (48 effective layers per token), combined with hybrid state-space (`gated_delta_net`) layers. Because every uncached prompt token runs through 48 effective layers, preserving KV cache hits across turns had a much larger effect on latency than other local optimizations.
 
-Beside bundles a pinned `llama.cpp` (`b12633`, arm64 Metal) server ([bundled.rs](../src-tauri/src/bundled.rs)) launched loopback-only on an ephemeral port with a per-launch `0600` API key file. On 32 GB+ Macs, the default local model is **Inkling 2 Mini** (`IQ3_XXS`, 11.66 GB, optional 639 MB vision projector); on 16 GB+ Macs it falls back to **Gemma 4 12B** (`Q4_0`, 6.98 GB). Beside also auto-discovers Ollama (`:11434`), LM Studio (`:1234`), and MLX (`:8080`).
+In benchmarks on an M4 Pro, four changes produced most of the speedup:
 
-Inkling 2 Mini is an interesting runtime target: it is a looped MoE model with 24 physical layers where layers 6–17 loop 3x (48 effective layers per token), mixed with hybrid state-space (`gated_delta_net`) layers. Because every uncached prompt token traverses 48 effective layers, getting KV cache reuse right mattered far more than almost any other optimization.
+1. **Native `f16` KV cache instead of `q8_0` KV quantization.** Testing `-ctk q8_0 -ctv q8_0` regressed Turn 1 TTFT by 32% to 38% compared to native `f16` with `-fa auto` and `-c 16384`. The per-token dequantization overhead adds up across looped attention passes, and keeping `f16` also works cleanly with `llama.cpp`'s hybrid state-space checkpoint cache.
+2. **Background prefix warming on `⌥⇧Space`.** As soon as the floating sheet opens, Beside runs a 1-token background prefill (`bundled::warm_prefix`) of the static companion system prompt (`COMPANION_SYSTEM + TOOL_INSTRUCTIONS`) while the user types.
+3. **Keeping dynamic fields out of the system prompt.** Earlier builds placed the current minute (`current_local_time`) in the system prompt, which invalidated the KV cache every 60 seconds and kept `warm_prefix` from matching. Moving the timestamp into the per-turn user JSON payload and sharing one identical system prefix across general and screen-memory queries raised Turn 1 KV cache hit rate from 0% to 88.7% and reduced Turn 1 TTFT from 7.0 s to 1.9 s.
+4. **Exact turn serialization on `/completion`.** For Inkling 2 Mini, multi-turn prompts are serialized directly to `/completion` using the exact `<|end_message|><|content_model_end_sampling|>` delimiters stored in `llama-server`'s slot cache, keeping `Thinking effort level: 0` with `<|content_text|>` seeded. This raised Turn 2 KV cache hit rate to 91.7% and prevented raw reasoning text from leaking into replies.
 
-Four concrete things made the biggest difference in live M4 Pro benchmarks:
+For optional cloud providers (ChatGPT OAuth, Claude, Gemini, OpenAI, OpenCode Zen, OpenRouter, Custom HTTPS, and Tinfoil), Beside reuses persistent `ureq::Agent` connection pools, places explicit Anthropic `cache_control` breakpoints on the system prompt, tool definitions, and prior assistant boundary, and uses cache-sticky auto tiering ([brain.rs](../src-tauri/src/brain.rs)). Standalone quick questions can route to a provider's fast tier (`claude-haiku-4-5`, `gpt-4.1-mini`, `gemini-2.5-flash`), while multi-turn threads stay pinned to a single model so prefix caches are not split across models. If the machine is offline and a local model is installed, cloud requests fall back to the local runtime.
 
-1. **Keep native `f16` KV cache (do not quantize KV on looped attention).** We tested `-ctk q8_0 -ctv q8_0` expecting lower memory bandwidth to help. Instead, Turn 1 TTFT regressed by **32–38%** because per-token KV dequantization overhead compounds across looped attention passes. Keeping native `f16` with `-fa auto` and `-c 16384` was consistently faster and preserves `llama.cpp`'s hybrid SSM/delta-net checkpoint caching.
-2. **Pre-warm the system prefix the moment `⌥⇧Space` fires.** While the user is typing their question, Beside triggers a 1-token background prefill (`bundled::warm_prefix`) of the exact static companion system prompt (`COMPANION_SYSTEM + TOOL_INSTRUCTIONS`).
-3. **Keep volatile values out of the system prompt.** Earlier builds put the current minute (`current_local_time`) in the system prompt, which silently busted the KV cache every 60 seconds and prevented `warm_prefix` from matching. Moving timestamps into the per-turn user JSON payload and sharing one byte-identical system prefix across both general and screen-memory paths brought Turn 1 KV cache hit from **0% to 88.7%**, cutting Turn 1 TTFT from **7.0 s down to 1.9 s**.
-4. **Match Inkling's exact turn delimiters on `/completion`.** Serializing multi-turn Inkling prompts directly against `/completion` with the exact `<|end_message|><|content_model_end_sampling|>` sequence stored in `llama-server`'s slot cache raised Turn 2 KV cache hit to **91.7%** and avoided raw chain-of-thought leaking into visible replies (by holding `Thinking effort level: 0` with `<|content_text|>` seeded).
+## Tool loop, screen pointers, and suggestions
 
-When a user opts into a cloud provider (ChatGPT OAuth, Claude, Gemini, OpenAI, OpenCode Zen, OpenRouter, Custom HTTPS, or Tinfoil), Beside keeps the same principle: persistent `ureq::Agent` pools to avoid repeated TLS handshakes, explicit Anthropic `cache_control: {"type": "ephemeral"}` breakpoints on the system prompt, tool definitions, and prior assistant boundary, and **cache-sticky auto tiering** ([brain.rs](../src-tauri/src/brain.rs)). Standalone quick asks route to a provider's fast tier (`claude-haiku-4-5`, `gpt-4.1-mini`, `gemini-2.5-flash`), while multi-turn threads stay pinned to one model so prefix caches are never split mid-conversation. If the network is offline and a local model is installed, cloud turns automatically fail over to the local runtime.
+Both local and cloud models share a 2-hop tool loop ([agent_loop.rs](../src-tauri/src/agent_loop.rs)) with four tools:
 
----
+- `search_web`: queries Exa first, then Brave (if configured), then DuckDuckGo. Before any query leaves the machine, `sanitize_web_query` strips emails, phone numbers, file paths, API keys, and private tokens.
+- `fetch_webpage`: checks URLs with `public_url`, blocking loopback hosts, RFC 1918 private networks, `file://`, and non-HTTPS schemes.
+- `search_memory`: runs the hybrid FTS5 + `sqlite-vec` search under the current `activityEpoch` and source permissions, excluding private or sensitive sources when called from a cloud model.
+- `read_file`: resolves and canonicalizes paths strictly inside folders the user explicitly added.
 
-## 4. Tool Loop, On-Screen Grounding, and Quiet Proactivity
+Cloud APIs use native structured tool calls. Local models output line-oriented `[[tool:name|arg]]` directives parsed by `ToolStreamGate`. The gate only buffers output while the leading characters could still match `[[tool:`; normal text replies begin streaming on the first non-matching token. When a model emits multiple tool calls in one hop, they execute in parallel using `std::thread::scope`.
 
-### Hybrid 2-hop parallel tool loop
+For on-screen UI guidance ([overlay.rs](../src-tauri/src/overlay.rs), [overlay.m](../src-tauri/overlay.m)), Beside captures the active window's Accessibility tree together with Vision OCR bounding boxes and records `(pid, wid, bundle, windowFrame)`. Before drawing highlights or replaying a saved step, it checks that the window identity and frame still match, clearing the overlay immediately if the user moves, switches, or closes the window.
 
-Both local and cloud turns share a bounded 2-hop tool loop ([agent_loop.rs](../src-tauri/src/agent_loop.rs)) with four tools:
+Every turn runs under a thread-local `TurnGuard` backed by a global `AtomicU64` (`TURN_GEN`). Stopping a reply, pressing `Esc`, or starting a new question increments `TURN_GEN`, and every streaming loop checks `turn_cancelled()` on each SSE chunk so connections close right away. In the UI, incoming deltas batch into `requestAnimationFrame`, auto-scroll stops if the user scrolls up, and floating-sheet height updates step upward in non-animated 32 px increments while streaming to avoid AppKit animation jitter.
 
-- `search_web`: Exa primary, Brave fallback (if configured), DuckDuckGo fallback. Before anything hits the network, `sanitize_web_query` strips emails, phone numbers, file paths, API keys, and private tokens.
-- `fetch_webpage`: gated by `public_url`, which rejects loopback addresses, RFC 1918 private IPs, `file://`, and non-HTTPS schemes.
-- `search_memory`: runs the hybrid FTS5 + `sqlite-vec` query respecting `activityEpoch` and active source permissions (and excluding private/sensitive sources on cloud turns).
-- `read_file`: canonicalizes paths strictly inside explicitly permitted folders.
+When quiet suggestions are enabled ([proactive.rs](../src-tauri/src/proactive.rs)), the background watcher compares new screen captures against saved notes, preferences, visible error lines, reply contexts, and upcoming EventKit meetings. Candidate suggestions wait until `keyboard_idle_seconds` indicates a pause in typing, expire after 4 minutes, and record dismissals for 7 days. Accepts (`+1`) and dismissals (`-1`) update a per-`(SHA-256(app), kind)` feedback score clamped to `[-8, 3]`. Candidate scores are shifted by `balance * 9`, and any `(app, kind)` pair with `balance <= -4` is suppressed.
 
-Cloud providers receive native structured tool declarations. Local OSS models emit line-oriented `[[tool:name|arg]]` directives parsed through `ToolStreamGate`. The gate buffers tokens only while the output prefix could still match `[[tool:`; normal direct answers stream on the very first non-matching token with zero latency penalty. If a model emits multiple tool calls in one hop, they run concurrently inside `std::thread::scope`.
+## Privacy enforcement and MCP connections
 
-### On-screen pointing without stale highlights
+In a desktop assistant, privacy leaks often happen through timing and concurrency bugs, such as a background request still assembling context after the user forgets a screen or turns off cloud sharing. Beside handles this in three places.
 
-When you ask where to click in an app ([overlay.rs](../src-tauri/src/overlay.rs), [overlay.m](../src-tauri/overlay.m)), Beside captures the active window's Accessibility tree fused with Vision OCR bounding boxes, along with `(pid, wid, bundle, windowFrame)`. Before painting highlights or replaying a saved step, it checks that the window identity and frame still match. If you move, switch, or close the window, the overlay clears immediately rather than highlighting the wrong coordinates.
+First, forgetting is transactional and epoch-fenced. Deleting an `activity` row triggers SQLite cascades that delete its vector row, FTS entry, JPEG preview, dependent habits, and linked floating-chat turns in the same transaction ([activity.sql](../src-tauri/src/activity.sql)). Any forget action or scope change increments `activityEpoch`, and in-flight requests verify their captured epoch before committing results.
 
-### Cancellation and smooth streaming
+Second, cloud requests pass through `CloudGrant` verification and optional masking. Before prompt assembly, Beside snapshots `brainSettings`, `activityEpoch`, `generation`, and `sourceRevision`, and verifies all four again right before opening a network socket ([brain.rs](../src-tauri/src/brain.rs)). `cloud_input` removes open-window snapshots, private or restricted notes, and prior turns sent to a different provider. When **Mask identifying text** is enabled ([privacy_bridge.rs](../src-tauri/src/privacy_bridge.rs)), secrets and Luhn-validated card numbers are redacted, images are blocked from leaving the Mac, and emails, phone numbers, paths, and names are replaced with request-scoped tokens (`[B<32hex>_PERSON_1]`) that `StreamRestorer` restores across streaming chunk boundaries. For Tinfoil, the Go sidecar ([confidential/main.go](../src-tauri/confidential/main.go)) verifies the enclave attestation document over TLS before Rust sends the prompt over stdin.
 
-Every ask increments a global `AtomicU64` (`TURN_GEN`) and runs under a thread-local `TurnGuard`. Clicking Stop, pressing `Esc`, or starting a new ask bumps `TURN_GEN`, and every streaming loop checks `turn_cancelled()` per SSE chunk so sockets close immediately. On the frontend, incoming deltas batch into `requestAnimationFrame`, auto-scroll yields as soon as you scroll up, and live floating-sheet growth quantizes upward in 32 px non-animated steps while streaming so AppKit frame animations do not stutter.
+Third, external agents connect locally over MCP (`2025-06-18`) using a stdio relay (`beside --mcp`) over `.beside/agent.sock` ([seal.rs](../src-tauri/src/seal.rs), [transport.rs](../src-tauri/src/transport.rs)). Each agent gets a revocable SHA-256-hashed token and explicit section allowlists (`sections` and `shareMemories`) checked before and after inference, and every read is logged.
 
-### Quiet suggestions
+For `beside_answer` (which lets Beside answer closed, low-stakes preference questions for an external agent), autonomous replies are disabled until Beside has enough evidence. Each call hashes the agent's policy scope and checks reviewed historical shadow trials where Beside's prediction was compared against what the user actually chose, using a Laplace-smoothed confidence score:
 
-When suggestions are enabled ([proactive.rs](../src-tauri/src/proactive.rs)), the watcher checks new screen captures against saved notes, preferences, visible error lines, reply contexts, and upcoming EventKit meetings. It holds candidate nudges until `keyboard_idle_seconds` shows a pause in typing, expires them after 4 minutes, and records dismissals for 7 days. Each accept (`+1`) or dismiss (`-1`) updates a per-`(SHA-256(app), kind)` feedback balance clamped to `[-8, 3]`, adjusting candidate scores by `balance * 9` and automatically suppressing any `(app, kind)` pair once `balance <= -4`.
+$$
+\mathrm{confidence} = \frac{1 + m}{2 + n}
+$$
 
----
+where $m$ is the number of matches and $n$ is the number of reviewed shadow trials for that policy scope. Beside only answers autonomously when $n \ge 20$, the confidence meets the agent's threshold, and the predicted option is in the explicit candidate list. Otherwise, it queues the question for the user.
 
-## 5. Privacy Enforcement and External Agents (MCP)
+## Limitations
 
-Privacy boundaries are easiest to break through concurrency bugs: a user forgets a screen or revokes cloud access while a background request is already assembling context. Beside handles that in three places:
+There are a few practical limitations in the current version:
 
-1. **Transactional forgetting and epoch fencing:** Deleting an `activity` row triggers SQLite cascades that remove its vector row, FTS entry, JPEG preview, dependent habits, and linked floating-chat turns in one transaction ([activity.sql](../src-tauri/src/activity.sql)). Any forget or scope change bumps `activityEpoch`; in-flight tasks verify their captured epoch before writing anything back.
-2. **Pre-dispatch `CloudGrant` + reversible pseudonymization:** Before prompt assembly, Beside snapshots `brainSettings`, `activityEpoch`, `generation`, and `sourceRevision`, and re-verifies all four immediately before opening a cloud socket ([brain.rs](../src-tauri/src/brain.rs)). `cloud_input` strips open-window dumps, private/restricted notes, and turns previously sent to a different provider. When **Mask identifying text** is enabled ([privacy_bridge.rs](../src-tauri/src/privacy_bridge.rs)), secrets and Luhn-validated card numbers are irreversibly redacted, images are blocked from leaving the Mac, and emails, phone numbers, paths, and names are swapped for request-scoped tokens (`[B<32hex>_PERSON_1]`) restored inline across chunk boundaries by `StreamRestorer`. For Tinfoil, the Go sidecar ([confidential/main.go](../src-tauri/confidential/main.go)) verifies the enclave attestation document over TLS before Rust ever sends prompt bytes over stdin.
-3. **Scoped MCP server with shadow calibration ([seal.rs](../src-tauri/src/seal.rs), [transport.rs](../src-tauri/src/transport.rs)):** External agents connect to Beside over MCP (`2025-06-18`) via a local stdio relay (`beside --mcp`) talking to `.beside/agent.sock` (64 KiB frame cap, revocable SHA-256-hashed token per agent). Each agent has explicit section allowlists (`sections` and `shareMemories`) checked both before and after inference, and every read is written to the audit log.
-
-For `beside_answer` (letting Beside answer low-stakes preference questions for an agent without interrupting you), Beside refuses to act autonomously on a cold start. Every call hashes the agent's policy scope and checks historical shadow trials where Beside's prediction was later graded against your real answer, computing a Laplace-smoothed confidence estimate:
-
-$$\text{confidence} = \frac{1 + \text{matches}}{2 + \text{trials}}$$
-
-Beside only replies autonomously when `trials >= 20`, `confidence >= agent.threshold`, and the predicted option matches one of the explicit candidate options. Otherwise it queues the question for you to answer.
-
----
-
-## 6. Tradeoffs and Current Limitations
-
-A few real limitations of the current architecture are worth stating plainly:
-
-- **Fixed 192-dim JL projection:** Projecting 768-dim EmbeddingGemma vectors down to 192 dimensions keeps `sqlite-vec` compact and lets Apple NL and EmbeddingGemma share one table schema, at the cost of a small amount of fine-grained recall compared to storing full 768-dim vectors. In practice, pairing it with FTS5 BM25 via RRF covers most exact-match misses.
-- **No dynamic loop depth on Inkling:** Inkling 2 Mini's 3x recurrent loop is baked into the GGUF compute graph, so local adaptive effort currently scales output token budgets rather than dynamically adjusting loop count per query.
-- **Local holdout grading noise:** Holdout evaluation for candidate preferences runs against a local model rubric rather than human labels. Requiring zero regressions before promotion prevents obvious drift, though noisy grading can still make promotion conservative.
-- **Visibility depends on macOS APIs:** Screen grounding and on-screen pointing are only as good as what an app exposes through `ScreenCaptureKit`, Vision OCR, and Accessibility. Custom-drawn canvases and non-standard web UIs still have weaker element boxes than native AppKit views.
-- **Cold-start calibration for autonomous agent replies:** Requiring 20+ reviewed shadow trials per policy scope before `beside_answer` goes autonomous keeps false positives rare, but means most users will stick to read-only MCP memory sharing (`beside_recall`) at first.
+- Projecting 768-dimensional EmbeddingGemma vectors down to 192 dimensions keeps `sqlite-vec` small and allows Apple `NaturalLanguage` and EmbeddingGemma to share one table schema, though it trades away a small amount of fine-grained semantic recall compared to storing full 768-dimensional vectors. Pairing vector search with FTS5 BM25 via RRF covers most exact-match misses.
+- Inkling 2 Mini's 3x loop depth is fixed in the GGUF graph, so local adaptive effort adjusts output token budgets rather than dynamically changing how many recurrent loops run per query.
+- Holdout evaluation for candidate profile rules uses a local model rubric rather than human labels. Requiring zero regressions before promotion prevents obvious mistakes, though noisy local grading can make promotion conservative.
+- Screen reading and UI pointing depend on what macOS exposes through `ScreenCaptureKit`, Vision OCR, and Accessibility. Custom-drawn canvases and complex web apps still produce weaker element bounds than standard AppKit controls.
+- Requiring at least 20 reviewed shadow trials per policy scope before `beside_answer` replies autonomously keeps false positives low, which also means most users start with read-only MCP memory access (`beside_recall`) before autonomous answers activate.
