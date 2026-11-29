@@ -81,8 +81,10 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
     await openCompanion(page, (op,args) => nativeWindow.has(op) ? Promise.resolve(null) : book.rpc(op,args));
     await earlier();
     await page.getByRole('button', {name:'Import Apple Notes'}).click();
+    await expect.poll(async () => (await book.rpc('activitySettings')).importedAppleNotes, {timeout:30_000}).toBe(1);
     await expect(page.getByRole('button', {name:'Remove imported notes'})).toBeEnabled();
     await page.getByRole('button', {name:'Import Mail export'}).click();
+    await expect.poll(async () => (await book.rpc('activitySettings')).importedMail, {timeout:30_000}).toBe(1);
     await expect(page.getByRole('button', {name:'Remove imported messages'})).toBeEnabled();
     const epoch = await book.rpc('activityEpoch');
     const inputs: string[] = await book.rpc('fixtureRetrieval', {query:'Peas mint orchard entrance'});
