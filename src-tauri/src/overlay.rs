@@ -157,13 +157,35 @@ pub fn guidance_elements(snap: &Value, question: &str) -> Vec<Value> {
         Regex::new(r"(?i)\b(click|tap|press|choose|select|enable|disable|toggle|which button)\b").unwrap()
     });
     let needs_control = ACTION.is_match(question);
-    snap["elements"]
+    let controls: Vec<_> = snap["elements"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|el| !(needs_control && el["role"] == "statictext"))
         .cloned()
-        .collect()
+        .collect();
+    if !needs_control || controls.len() < 2 {
+        return controls;
+    }
+    // For a single click, anchor the model to a label the person actually
+    // described. Keep the full inventory for ambiguous or multi-step requests.
+    let query = question.to_lowercase();
+    if [" then ", "next step", "walk me through", "step by step"].iter().any(|s| query.contains(s)) {
+        return controls;
+    }
+    let app = snap["app"].as_str().unwrap_or("");
+    let words = guidance_tokens(&query, app);
+    let labels: Vec<_> = controls.iter().map(|el| guidance_tokens(el["label"].as_str().unwrap_or(""), app)).collect();
+    let mut matches = controls.iter().zip(&labels).filter(|(_, label)| {
+        !label.is_empty() && label.len() <= 4 && label.iter().all(|word| words.contains(word))
+            && label.iter().any(|word| word.len() >= 4 && labels.iter().filter(|other| other.contains(word)).count() == 1)
+    });
+    if let Some((only, _)) = matches.next() {
+        if matches.next().is_none() {
+            return vec![only.clone()];
+        }
+    }
+    controls
 }
 
 static POINT_TAG: LazyLock<Regex> =
@@ -283,6 +305,7 @@ fn guidance_tokens(text: &str, app_name: &str) -> Vec<String> {
         "show", "point", "locate", "open", "view", "access", "check", "click", "press", "tap",
         "button", "menu", "tab", "icon", "option", "section", "panel", "screen", "window", "page",
         "app", "here", "there", "this", "that", "the", "for", "with", "from", "into", "onto",
+        "pages", "select", "choose", "field", "control",
         "about", "under", "inside", "your", "you", "my", "our", "me", "in", "on", "at", "to", "of",
         "is", "are", "do", "does", "did", "all", "get", "go",
     ];
@@ -442,10 +465,26 @@ mod tests {
             {"id":"E3","label":"Preferences","role":"ui"}
         ]});
         let controls = guidance_elements(&snap, "What do I click to get only mentions?");
-        assert_eq!(controls.iter().map(|e| &e["id"]).collect::<Vec<_>>(), vec!["E2", "E3"]);
+        assert_eq!(controls.iter().map(|e| &e["id"]).collect::<Vec<_>>(), vec!["E2"]);
         let (_, steps) = resolve_highlights("What do I click?", "Choose “Mentions only” under Notifications. [[point:E1]]", &controls, None, "Mail");
         assert_eq!(steps[0]["id"], "E2");
         assert_eq!(guidance_elements(&snap, "Where is the Notifications heading?").len(), 3);
+    }
+
+    #[test]
+    fn unique_labels_can_ground_a_click_without_accessibility() {
+        let snap = json!({"elements":[
+            {"id":"E1","label":"Pages","role":"ui"},
+            {"id":"E2","label":"All pages","role":"ui"},
+            {"id":"E3","label":"Range from","role":"ui"},
+            {"id":"E4","label":"Portrait","role":"ui"}
+        ]});
+        let range = guidance_elements(&snap, "What do I click to set a custom page range?");
+        assert_eq!(range.len(), 1);
+        assert_eq!(range[0]["id"], "E3");
+        assert_eq!(guidance_elements(&snap, "Which button changes the layout?").len(), 4);
+        assert_eq!(guidance_elements(&snap, "Click a range then choose portrait").len(), 4);
+        assert_eq!(guidance_elements(&snap, "Which button sets the range and portrait?").len(), 4);
     }
 
     #[test]
