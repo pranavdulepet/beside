@@ -24,11 +24,12 @@ Beside is a personal assistant for your Mac. Press **⌥⇧Space** where you’r
 
 ## See it in use
 
-[![Beside checking two research notes while revising an essay about Chandragupta Maurya](website/media/writing.png)](https://pranavdulepet.github.io/beside/#writing)
+<a href="https://pranavdulepet.github.io/beside/#nudge"><img src="website/media/nudge.png" width="560" alt="Beside surfaces the Lantern meeting note beside the Friday invite date in TextEdit."></a>
 
+- While you edit a launch checklist, Beside surfaces the meeting note that says customer invites go out Monday. [Nudge](https://pranavdulepet.github.io/beside/#nudge)
 - Check a line in TextEdit against two saved notes, read both passages, and update the sentence. [Writing](https://pranavdulepet.github.io/beside/#writing)
 - At airline checkout, Beside checks your packing list and arrival weather before telling you to skip the £41.49 extra bag. [Flight](https://pranavdulepet.github.io/beside/#flight)
-- Ask where to turn on Reduce motion in System Settings. Beside points to Accessibility, then Motion, then the Reduce motion switch. [Guidance](https://pranavdulepet.github.io/beside/#guidance)
-- Let ChatGPT Work mode read your shared travel and writing preferences to plan a three-day Lisbon trip, then check the read receipt in Beside. [Agents](https://pranavdulepet.github.io/beside/#agents)
+- Ask where to select pages 2 and 3 in Preview, then open them as a separate PDF. [Guidance](https://pranavdulepet.github.io/beside/#guidance)
+- Let ChatGPT Work mode plan a trip using two sections of your notebook, then check what it read. [Connected agents](docs/walkthroughs.md#connected-agents)
 
 [User guide](docs/guide.md) · [Walkthroughs](docs/walkthroughs.md) · [How it works](docs/architecture.md) · [Privacy & storage](docs/guide.md#where-your-data-lives) · [Security](SECURITY.md) · [Build from source](docs/development.md) · [Contribute](CONTRIBUTING.md) · [License](LICENSE) · [Credits](licenses/)

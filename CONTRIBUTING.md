@@ -6,4 +6,4 @@ For a code change, build on an Apple Silicon Mac using the setup in the [develop
 
 Run the Rust core tests and the frontend build before submitting. The UI and model integration suites have additional local requirements listed in the development guide. Report any checks you could not run.
 
-Keep model weights, notebook data, API credentials, generated binaries and personal recordings outside Git. The curated walkthroughs in the website gallery are the public video assets tracked here. Release downloads belong on GitHub Releases. The project is MIT licensed.
+Keep model weights, notebook data, API credentials, generated binaries and personal recordings outside Git. Only the public walkthroughs in the gallery and the GitHub guide belong in the repository. Release downloads belong on GitHub Releases. The project is MIT licensed.

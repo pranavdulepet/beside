@@ -511,16 +511,22 @@ test('a requested export arrives after reopening and waits for consent', async (
 
 test.describe('website walkthroughs', () => {
   const demos = [
+    ['Nudge', 'nudge'],
     ['Writing', 'writing'],
     ['Flight', 'baggage'],
     ['Guidance', 'guidance'],
-    ['Agents', 'agents'],
   ];
   async function choose(page: import('@playwright/test').Page, title: string) {
     const tab = page.getByRole('tab', {name: title, exact: true});
     await tab.click();
     await expect(tab).toHaveAttribute('aria-selected', 'true');
   }
+  test('the original Agents link opens its walkthrough on GitHub', async ({page}) => {
+    const archive = 'https://github.com/pranavdulepet/beside/blob/main/docs/walkthroughs.md';
+    await page.route(archive, route => route.fulfill({contentType: 'text/html', body: '<main id="connected-agents"></main>'}));
+    await page.goto('/website/index.html#agents');
+    await expect(page).toHaveURL(archive + '#connected-agents');
+  });
   test('the complete gallery fits one row on a narrow phone and supports keyboard and shared links', async ({page}) => {
     await page.setViewportSize({width: 320, height: 640});
     await page.goto('/website/index.html');
@@ -535,16 +541,16 @@ test.describe('website walkthroughs', () => {
     expect(Math.min(...rects.map(rect => rect.height))).toBeGreaterThanOrEqual(44);
     expect(Math.min(...rects.map(rect => rect.left))).toBeGreaterThanOrEqual(0);
     expect(Math.max(...rects.map(rect => rect.right))).toBeLessThanOrEqual(320);
-    const first = page.getByRole('tab', {name: 'Writing'});
+    const first = page.getByRole('tab', {name: demos[0][0]});
     await first.focus();
     await page.keyboard.press('End');
-    await expect(page.getByRole('tab', {name: 'Agents'})).toBeFocused();
+    await expect(page.getByRole('tab', {name: 'Guidance'})).toBeFocused();
     await page.keyboard.press('ArrowRight');
     await expect(first).toBeFocused();
     await page.keyboard.press('ArrowLeft');
-    await expect(page).toHaveURL(/#agents$/);
+    await expect(page).toHaveURL(/#guidance$/);
     await page.reload();
-    await expect(page.getByRole('button', {name: 'Play Agents walkthrough'})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Play Guidance walkthrough'})).toBeVisible();
   });
 
   test('desktop recordings play, seek and reopen the selected tab', async ({
@@ -604,7 +610,7 @@ test.describe('website walkthroughs', () => {
     await page.reload();
     await expect(
       page.getByRole('button', {
-        name: 'Play Agents walkthrough',
+        name: 'Play Guidance walkthrough',
       }),
     ).toBeVisible();
   });
@@ -701,7 +707,7 @@ test.describe('website walkthroughs', () => {
       await page.reload();
       await expect(
         page.getByRole('button', {
-          name: 'Play Agents walkthrough',
+          name: 'Play Guidance walkthrough',
         }),
       ).toBeVisible();
     });
