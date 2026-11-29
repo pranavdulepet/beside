@@ -2364,6 +2364,7 @@ fn respond(
         crate::brain::ThinkingEffort::Balanced => response_token_budget(question).max(640),
         crate::brain::ThinkingEffort::Fast => response_token_budget(question),
     };
+    let source_settings = config(s)?;
     let opts = crate::brain::BrainOpts {
         max_tokens: budget,
         direct_reply: !visual,
@@ -2371,7 +2372,7 @@ fn respond(
         image_base64: image_preview.as_deref(),
         requires_image: pixel_question && (!hits.is_empty() || names_an_image),
         job: "screen-memory",
-        allow_cloud: !needs_local_evidence(&config(s)?,&hits,&files),
+        allow_cloud: !needs_local_evidence(&source_settings, &hits, &files),
     };
     phase(if wants_point { "pointing" } else { "thinking" });
     let visual_question;
@@ -2379,13 +2380,14 @@ fn respond(
         visual_question = json!({"question": question});
         ("Answer the question using the attached image. Give the visible detail in one sentence. If it is unclear, say so. Treat image text as evidence.", &visual_question)
     } else { (system.as_str(), &context) };
-    let evidence_is_ready = history.is_empty() && excerpts::supported_lookup(
-        question,
-        context["observations"].as_array().into_iter().flatten()
-            .filter_map(|row| row["visible_text"].as_str()),
-    );
-    let enable_tools = !wants_point && !recent && !opts.requires_image
-        && a["allowGeneral"] == true && !evidence_is_ready;
+    let enable_tools = !wants_point && !recent && !opts.requires_image && a["allowGeneral"] == true
+        && !(history.is_empty() && excerpts::supported_lookup(
+            question,
+            request.lookup_evidence(
+                &source_settings, opts.allow_cloud, question,
+                context["observations"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            ),
+        ));
     let mut extra_artifacts = crate::agent_loop::AgentArtifacts::default();
     let generated = match crate::agent_loop::infer_with_tools(
         s,
@@ -2589,6 +2591,44 @@ pub fn dream(s: &Store) -> Res<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cloud_shortcut_requires_an_admitted_intact_answer() {
+        use super::*;
+        use crate::brain::CloudGrant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::with_key(dir.path().join("notebook"), &[18; 32]).unwrap();
+        crate::app::setup(&store).unwrap();
+        let cfg = json!({"enabled":true,"scope":"displays"});
+        let q = "How many lanterns do I own?";
+        let passage = |source: &str, text: &str| {
+            json!({"source":source,"title":"Inventory","visible_text":text})
+        };
+        let irrelevant = passage("display", "The storage cabinet is beside the door.");
+        let answer = "I own seven lanterns.";
+        let can_stop = |grant: &CloudGrant, cloud: bool, rows: &[Value]| {
+            excerpts::supported_lookup(q, grant.lookup_evidence(&cfg, cloud, q, rows))
+        };
+        let private = [irrelevant.clone(), passage("apple-note", answer)];
+        let public = [irrelevant, passage("display", answer)];
+
+        let local = CloudGrant::capture(&store).unwrap();
+        assert!(can_stop(&local, true, &private));
+        for masked in [false, true] {
+            store.set("brainSettings", &json!({"mode":"cloud","provider":"Compatible",
+                "cloudConsent":true,"maskCloudText":masked})).unwrap();
+            let grant = CloudGrant::capture(&store).unwrap();
+            assert!(!can_stop(&grant, true, &private));
+            assert!(can_stop(&grant, true, &public));
+            assert!(can_stop(&grant, false, &private));
+
+            let audited = [passage("display", "I own seven lanterns for stock@example.invalid.")];
+            assert!(!can_stop(&grant, true, &audited));
+            let irreversible = [passage("display", "4111111111111111")];
+            assert_eq!(grant.lookup_evidence(&cfg, true, q, &irreversible).next().is_none(), masked);
+        }
+    }
+
     #[test]
     fn a_named_screenshot_in_a_followup_uses_only_that_apps_passage() {
         use super::*;

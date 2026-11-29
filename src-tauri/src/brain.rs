@@ -413,14 +413,19 @@ pub(crate) fn shareable_passage(cfg: &Value, row: &Value) -> bool {
         ["title","body","text","visible_text"].iter().filter_map(|key|row[key].as_str())
             .all(|text| !crate::local::sensitive(text) && crate::sources::audit(text).is_some())
 }
-fn audit_passage(row: &mut Value) {
-    for key in ["title","body","text","visible_text"] {
-        if let Some(text) = row[key].as_str() { row[key] = json!(crate::sources::audit(text).unwrap_or_default()); }
+fn prepare_cloud_passage(cfg: &Value, row: &mut Value) -> bool {
+    if !shareable_passage(cfg, row) {
+        return false;
     }
+    for key in ["title", "body", "text", "visible_text"] {
+        if let Some(text) = row[key].as_str() {
+            row[key] = json!(crate::sources::audit(text).unwrap_or_default());
+        }
+    }
+    true
 }
 pub(crate) fn cloud_passages(cfg: &Value, rows: &mut Vec<Value>) {
-    rows.retain(|row|shareable_passage(cfg,row));
-    for row in rows { audit_passage(row); }
+    rows.retain_mut(|row| prepare_cloud_passage(cfg, row));
 }
 fn cloud_tool_result(cfg:&Value, result:&mut Value) {
     match result["tool"].as_str() {
@@ -500,6 +505,36 @@ impl CloudGrant {
             epoch: s.get("activityEpoch")?,
             generation: activity::config(s)?["generation"].clone(),
             source_revision: s.get("sourceRevision")?,
+        })
+    }
+    // Only an intact passage can justify disabling search. An audited or masked
+    // passage can still go to the model with its tools available.
+    pub(crate) fn lookup_evidence<'a>(
+        &self,
+        cfg: &'a Value,
+        allow_cloud: bool,
+        question: &str,
+        rows: &'a [Value],
+    ) -> impl Iterator<Item = &'a str> + 'a {
+        let cloud = allow_cloud && self.settings["mode"] == "cloud";
+        let mut mask = (cloud && self.settings["maskCloudText"] == true)
+            .then(crate::privacy_bridge::Pseudonymizer::new);
+        let question_visible = mask.as_mut().is_none_or(|bridge| bridge.scrub_str(question) == question);
+        rows.iter().filter_map(move |row| {
+            if !question_visible {
+                return None;
+            }
+            let text = row["visible_text"].as_str()?;
+            if cloud {
+                let mut shared = row.clone();
+                if !prepare_cloud_passage(cfg, &mut shared)
+                    || shared["visible_text"] != text
+                    || mask.as_mut().is_some_and(|bridge| bridge.scrub_str(text) != text)
+                {
+                    return None;
+                }
+            }
+            Some(text)
         })
     }
     pub(crate) fn epoch(&self) -> &Value { &self.epoch }
