@@ -62,13 +62,13 @@ const TIERS: [Tier; 4] = [
 fn installed_copy(root: &Path, home: &Path, tier: &Tier) -> Option<PathBuf> {
     let home = home.canonicalize().ok()?;
     let current = root.canonicalize().ok()?;
-    for folder in ["Beside","Sumi"] {
-        let notebook=home.join(folder);
-        if notebook==current {continue;}
-        for namespace in [".beside",".sumi"] {
-            let file=notebook.join(namespace).join("models").join(tier.file);
-            if file.canonicalize().ok().as_ref()==Some(&file)
-                && file.metadata().is_ok_and(|m| m.is_file() && m.len()==tier.size) { return Some(file); }
+    let notebook = home.join("Beside");
+    if notebook != current {
+        let file = notebook.join(".beside/models").join(tier.file);
+        if file.canonicalize().ok().as_ref() == Some(&file)
+            && file.metadata().is_ok_and(|m| m.is_file() && m.len() == tier.size)
+        {
+            return Some(file);
         }
     }
     None

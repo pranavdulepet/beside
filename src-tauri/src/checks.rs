@@ -1843,41 +1843,6 @@ fn local_model_distinguishes_a_contradiction_from_an_unrelated_miss() {
 }
 
 #[test]
-fn upgrade_opens_the_existing_encrypted_notebook_and_both_libraries_remain_selectable() {
-    use crate::notebook_location::{self,Notebook};
-    let dir = tempfile::tempdir().unwrap();
-    let previous = dir.path().join("Sumi");
-    let legacy = Notebook {root:previous.clone(),legacy:true};
-    let old = Store::with_key_at(legacy.clone(), &[21;32]).unwrap();
-    old.set("model",&json!({"name":"Local","runtime":"Sumi","private":legacy.private()})).unwrap();
-    old.set("continuity",&json!("earlier chapters")).unwrap();
-    crate::scroll::init(&old).unwrap();
-    std::fs::write(previous.join("scroll/writing.md"),"# Writing\n\n## Closings\nLeave the ending open.\n<!-- sumi {\"id\":\"old-ink\",\"section\":\"writing\"} -->\n").unwrap();
-    // Layout and index schema from the previous binary. Prepare only a disposable database.
-    old.db.lock().unwrap().execute_batch("CREATE VIRTUAL TABLE imported_passages USING fts5(id UNINDEXED,title,body,kind UNINDEXED);
-        INSERT INTO imported_passages VALUES ('apple-note:earlier','Repair rota','The enamel tokens are in drawer 8.','note')").unwrap();
-    drop(old);
-    assert!(notebook_location::default(dir.path()).legacy);
-    let book=Store::with_key(previous.clone(), &[21;32]).unwrap();
-    assert!(book.location.legacy);
-    crate::activity::init(&book).unwrap();
-    assert_eq!(book.get("model").unwrap()["runtime"],"Beside");
-    assert_eq!(book.get("continuity").unwrap(),"earlier chapters");
-    assert_eq!(crate::scroll::approved(&book).unwrap()[0]["id"],"old-ink");
-    assert_eq!(crate::activity::search_for_agent(&book,"enamel tokens").unwrap()[0]["id"],"apple-note:earlier");
-    assert!(!previous.join(".beside/moments.db").exists());
-    let current=Store::with_key(dir.path().join("Beside"), &[31;32]).unwrap();
-    current.set("continuity",&json!("recent chapters")).unwrap();
-    let alternatives=notebook_location::alternatives(dir.path(),&current.location);
-    assert_eq!(alternatives.len(),1);
-    notebook_location::select(dir.path(),alternatives[0]["id"].as_str().unwrap()).unwrap();
-    let reopened=Store::with_key_at(notebook_location::default(dir.path()), &[21;32]).unwrap();
-    assert_eq!(reopened.get("continuity").unwrap(),"earlier chapters");
-    assert!(notebook_location::select(dir.path(),"unknown").is_err());
-    assert_eq!(current.get("continuity").unwrap(),"recent chapters");
-}
-
-#[test]
 fn upgrade_opens_existing_beside_notebook_and_migrates_imported_passages() {
     use crate::notebook_location::{self, Notebook};
     let dir = tempfile::tempdir().unwrap();

@@ -29,8 +29,8 @@ pub(crate) fn http() -> &'static ureq::Agent {
 fn account(s: &Store, k: &str) -> String {
     format!("{}-{k}", &hash(&s.root.to_string_lossy())[..24])
 }
-fn service(s: &Store) -> &'static str {
-    if s.location.legacy { "studio.sumi.providers" } else { "studio.beside.providers" }
+fn service(_s: &Store) -> &'static str {
+    "studio.beside.providers"
 }
 fn vault(s: &Store, k: &str, v: &Value) -> Res<()> {
     security_framework::passwords::set_generic_password(
