@@ -88,15 +88,20 @@ export function BrainPicker({
   brain: initialBrain,
   onChange,
   compact = false,
+  initialTab,
 }: {
   brain?: Row | null;
   onChange?: (next: Row) => void;
   compact?: boolean;
+  initialTab?: 'local' | 'cloud';
 }) {
   const [brain, setBrain] = useState<Row | null>(initialBrain ?? null);
   const [tab, setTab] = useState<'local' | 'cloud'>(
-    initialBrain?.mode === 'cloud' ? 'cloud' : 'local',
+    initialTab ?? (initialBrain?.mode === 'cloud' ? 'cloud' : 'local'),
   );
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [selectedCloud, setSelectedCloud] = useState<string>(
     initialBrain?.provider && initialBrain.provider !== 'local'
       ? initialBrain.provider

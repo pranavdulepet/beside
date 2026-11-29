@@ -58,8 +58,9 @@ export function Models({
   const [downloading, setDownloading] = useState('');
   const choices: Row[] = download?.choices ?? (download ? [download] : []);
   const current = (model?.name || '').replace(/\.gguf$/, '');
+  const hasHigherTier = choices.some(m => m.ram >= 16 && m.fits !== false);
   const isSecondaryChoice = (m: Row) =>
-    /\(4-bit\)/i.test(m.label || '') &&
+    (/\((?:4-bit)\)/i.test(m.label || '') || (hasHigherTier && m.ram <= 8)) &&
     current !== m.file?.replace(/\.gguf$/, '') &&
     !m.cached &&
     !m.installedCopy;

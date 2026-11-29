@@ -25,7 +25,7 @@ function recommended(download: Row, fit: Row, installed: Row[], skipCopy: boolea
 
 export function CompanionSetup({settings, finish}: {
   settings: Row;
-  finish: (next: Row, destination?: 'sources') => void;
+  finish: (next: Row, destination?: 'sources' | 'cloud') => void;
 }) {
   const modelStep = settings.companionSetup === 'model';
   const pointStep = settings.companionSetup === 'point';
@@ -103,20 +103,31 @@ export function CompanionSetup({settings, finish}: {
     <section className="companion-start" aria-label="Set up Beside">
       <h1>{modelStep ? 'Ask from the app you’re in.' : pointStep ? 'Read only when you ask.' : 'Remember what you’ve seen?'}</h1>
       <p>{modelStep
-        ? 'Use a model on this Mac to answer questions beside your work.'
+        ? 'Download a private model on this Mac, or connect ChatGPT, Claude, or Gemini.'
         : pointStep
           ? 'The shortcut lets a local model read the window under your pointer. Your chat saves the question, reply and quoted line. The screenshot stays in memory until you dismiss Beside.'
           : 'Screen memory saves passages from all your displays on this Mac, including visible private windows. For a single window at a time, choose “Only when I ask.”'}</p>
       {!modelStep && !pointStep && settings.brain?.mode === 'cloud' && <small>When you ask with screen memory, permitted context can go to {settings.brain.providerLabel}.</small>}
       {modelStep ? <>
-        {choice && <button className="primary" type="button" disabled={!!work || checking} onClick={() => void useModel(choice)}>
-          {choice.title}
-        </button>}
+        {choice ? (
+          <button className="primary" type="button" disabled={!!work || checking} onClick={() => void useModel(choice)}>
+            {choice.title}
+          </button>
+        ) : !checking && (
+          <button className="primary" type="button" disabled={!!work} onClick={() => finish(settings, 'cloud')}>
+            Connect ChatGPT or cloud
+          </button>
+        )}
         <div className="setup-links">
-          <button type="button" className={choice || checking ? 'bar-link' : 'primary'} disabled={!!work} onClick={() => void useModel(null)}>Choose a model file…</button>
+          {choice && (
+            <button type="button" className="bar-link" disabled={!!work} onClick={() => finish(settings, 'cloud')}>
+              Connect ChatGPT or cloud
+            </button>
+          )}
+          <button type="button" className="bar-link" disabled={!!work} onClick={() => void useModel(null)}>Choose a model file…</button>
           <button type="button" className="bar-link" disabled={!!work} onClick={() => void run('finish', () => step('ready'))}>Set up later</button>
         </div>
-        {!checking && !choice && !error && <small>You can use a local GGUF file or connect a provider in Model.</small>}
+        {!checking && !choice && !error && <small>Free up disk space to download a local model, or connect a cloud account now.</small>}
       </> : <>
         <button className="primary" type="button" disabled={!!work} onClick={() => void allowScreen(pointStep ? 'on-demand' : 'displays')}>
           {settings.screenPermission ? pointStep ? 'Use the shortcut only' : 'Turn on screen memory' : 'Allow Screen Recording'}

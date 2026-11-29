@@ -18,7 +18,7 @@ struct Tier {
     size: u64,
     sha: &'static str,
 }
-const TIERS: [Tier; 3] = [
+const TIERS: [Tier; 4] = [
     Tier {
         ram: 32,
         label: "Inkling 2 Mini",
@@ -45,6 +45,15 @@ const TIERS: [Tier; 3] = [
         file: "gemma-4-12b-it-qat-q4_0.gguf",
         size: 6975879296,
         sha: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+    },
+    Tier {
+        ram: 8,
+        label: "Gemma 4 E2B",
+        repo: "ggml-org/gemma-4-E2B-it-GGUF",
+        revision: "2a8538c2e2d4687953a86c422c7c623cfd022880",
+        file: "gemma-4-E2B-it-Q4_0.gguf",
+        size: 2841481184,
+        sha: "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
     },
 ];
 
@@ -379,6 +388,16 @@ pub fn download(s: &Store, label: Option<&str>) -> Res<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundled_tiers_cover_8gb_macs_with_valid_digests() {
+        assert!(TIERS.iter().any(|t| t.ram <= 8));
+        for tier in TIERS.iter().chain([&PROJECTOR, &EMBEDDING]) {
+            assert_eq!(tier.sha.len(), 64, "invalid sha length for {}", tier.label);
+            assert!(tier.sha.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(tier.size > 0);
+        }
+    }
+
     #[test]
     fn reused_weights_are_limited_to_known_regular_files_and_require_the_published_digest() {
         let home = tempfile::tempdir().unwrap();

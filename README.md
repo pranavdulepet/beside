@@ -14,9 +14,9 @@ Beside is a personal assistant for any app on your Mac. Press **⌥⇧Space** to
 
 ## Try Beside
 
-1. **Check your Mac.** You’ll need an Apple silicon Mac (M1 or newer) running macOS 14 or later. Built-in model downloads need at least 16 GB of memory.
+1. **Check your Mac.** You’ll need an Apple silicon Mac (M1 or newer) running macOS 14 or later.
 2. **Open Beside.** Unzip the download, drag **Beside** into **Applications**, and open it. Because this build isn’t notarized by Apple yet, macOS may ask you to confirm it in **System Settings → Privacy & Security**. [Apple’s guide](https://support.apple.com/en-us/102445)
-3. **Pick a local model.** Beside recommends one that fits your Mac, or lets you use Ollama, LM Studio, or your own model file.
+3. **Pick a model.** Beside recommends a local model that fits your Mac (8 GB, 16 GB, or 32 GB+), lets you connect ChatGPT, Claude, or Gemini, or works with Ollama, LM Studio, or your own model file.
 4. **Choose what Beside can see.** Turn on screen memory to remember work between visits, pick **Only when I ask** for a one-time look, or keep screen access off.
 5. **Ask beside your work.** Point at what you’re looking at. Tap **⌥⇧Space** to type, hold it to speak, and press **Esc** to go back.
 

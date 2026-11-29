@@ -1364,6 +1364,8 @@ export function ActivitySheet({
   const busy = !!pendingQuestion;
   const [spoken, setSpoken] = useState<number | null>(null);
   const [webOverride, setWebOverride] = useState(false);
+  const [brainTab, setBrainTab] = useState<'local' | 'cloud' | undefined>(undefined);
+  const [setupCloudPending, setSetupCloudPending] = useState(false);
   useEffect(() => {
     if (spoken === null) return;
     let active = true;
@@ -2585,10 +2587,21 @@ export function ActivitySheet({
           ) : tab === 'brain' ? (
             <section className="card-stack"><BrainPicker
               compact
+              initialTab={brainTab}
               brain={capture?.brain}
-              onChange={next =>
-                setCapture(old => (old ? {...old, brain: next} : old))
-              }
+              onChange={next => {
+                setCapture(old => (old ? {...old, brain: next} : old));
+                if (setupCloudPending && next.mode === 'cloud') {
+                  setSetupCloudPending(false);
+                  setBrainTab(undefined);
+                  void call('activitySettings')
+                    .then(fresh => {
+                      setCapture(fresh);
+                      select('ask');
+                    })
+                    .catch(e => fail(String(e)));
+                }
+              }}
             />
               {!close && providerControl}
             </section>
@@ -2627,6 +2640,12 @@ export function ActivitySheet({
           ) : firstLaunch && capture ? (
             <CompanionSetup settings={capture} finish={(next, destination) => {
               setCapture(next);
+              if (destination === 'cloud') {
+                setBrainTab('cloud');
+                setSetupCloudPending(true);
+                select('brain');
+                return;
+              }
               if (destination) select(destination);
               if (next.companionSetup === 'ready' && !destination) {
                 showFirstSummon(Boolean((next.enabled || next.scope === 'on-demand') && next.shortcutReady !== false));
@@ -2636,7 +2655,7 @@ export function ActivitySheet({
           ) : (
             <>
               {capture && !busy && !turns.length && !localModel && capture.brain?.mode !== 'cloud' && (
-                <button className="setup-model" onClick={() => select('brain')}>Set up local answers →</button>
+                <button className="setup-model" onClick={() => select('brain')}>Choose a model →</button>
               )}
               {capture?.modelIssue && !localModel && (
                 <p role="alert">{capture.modelIssue}</p>

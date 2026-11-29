@@ -122,6 +122,32 @@ test('an empty notebook can start quietly and keeps the decision after a relaunc
   } finally { await closeNotebook(book); }
 });
 
+test('first launch lets users connect a cloud model from step 1 and continues to screen setup', async ({page}) => {
+  const book = await fixtureNotebook();
+  try {
+    let connected = false;
+    await openCompanion(page, async (op, args) => {
+      if (nativeWindow.has(op)) return null;
+      if (op === 'connectPlan') {
+        await book.rpc('fixturePlanAccount');
+        connected = true;
+        return {connected: true};
+      }
+      return book.rpc(op, args);
+    });
+    const setup = page.getByRole('region', {name: 'Set up Beside'});
+    await expect(setup).toBeVisible();
+    await setup.getByRole('button', {name: 'Connect ChatGPT or cloud'}).click();
+    await expect(page.getByRole('tab', {name: 'Cloud'})).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('checkbox', {name: /Allow screen & memory context/}).check();
+    await page.getByRole('button', {name: 'Sign in with ChatGPT'}).click();
+    await expect.poll(() => connected).toBe(true);
+    await expect(page.getByRole('heading', {name: 'Remember what you’ve seen?'})).toBeVisible();
+    await page.getByRole('button', {name: 'Keep it off'}).click();
+    await expect(page.getByRole('textbox', {name: 'Your question'})).toBeFocused();
+  } finally { await closeNotebook(book); }
+});
+
 test('a public topic can be clarified without a model, and a private follow-up stays local', async ({page}) => {
   const book = await fixtureNotebook();
   try {
