@@ -595,7 +595,77 @@ pub(crate) fn infer_for_window(
     }
 }
 
+fn inventory_support(input: &Value, native_results: &[NativeToolTurn]) -> bool {
+    let question = input["question"].as_str().or_else(|| input["request"].as_str()).unwrap_or("");
+    let mut passages = Vec::new();
+    for row in input["observations"].as_array().into_iter().flatten() {
+        passages.extend(row["visible_text"].as_str().or_else(|| row["passage"].as_str()));
+    }
+    for field in ["personal_profile", "remembered_notes", "working_context"] {
+        passages.extend(input[field].as_array().into_iter().flatten().filter_map(Value::as_str));
+    }
+    passages.extend(input["notes"].as_array().into_iter().flatten().filter_map(|row| row["text"].as_str()));
+    let native: Vec<Value> = native_results.iter().flat_map(|turn| &turn.results)
+        .filter_map(|(_, _, raw)| serde_json::from_str(raw).ok()).collect();
+    for result in native.iter().chain(input["tool_results"].as_array().into_iter().flatten()) {
+        let (field, quote) = match result["tool"].as_str() {
+            Some("search_memory") => ("passages", "text"),
+            Some("read_file") => ("files", "excerpt"),
+            _ => continue,
+        };
+        passages.extend(result[field].as_array().into_iter().flatten().filter_map(|row| row[quote].as_str()));
+    }
+    activity::inventory::evidence_of_zero(question, passages)
+}
+
 pub(crate) fn infer_step_for_window(
+    s: &Store,
+    system: &str,
+    run: Option<&CloudGrant>,
+    tool_turns: &[NativeToolTurn],
+    input: &Value,
+    opts: &BrainOpts<'_>,
+    tools: Option<&[NativeToolSpec]>,
+    window: Option<&Value>,
+    sink: &mut dyn FnMut(&str),
+) -> Res<(InferOutcome, Value)> {
+    let question = input["question"].as_str().or_else(|| input["request"].as_str()).unwrap_or("");
+    let inventory = matches!(opts.job, "companion" | "screen-memory")
+        && !opts.requires_image && window.is_none() && activity::asks_inventory(question);
+    let system_with_count;
+    let system = if inventory {
+        system_with_count = format!("{system}{}", activity::inventory::INSTRUCTION);
+        system_with_count.as_str()
+    } else { system };
+    if !inventory || ["history", "recent_turns"].iter().any(|key| input[*key].as_array().is_some_and(|v| !v.is_empty())) {
+        return infer_step_unchecked(s, system, run, tool_turns, input, opts, tools, window, sink);
+    }
+    let mut stream = activity::inventory::CountStream::default();
+    let (mut outcome, meta) = infer_step_unchecked(
+        s, system, run, tool_turns, input, opts, tools, window, &mut |part| stream.push(question, part, sink),
+    )?;
+    let answer = match &mut outcome { InferOutcome::Text(text) | InferOutcome::ToolCalls { text, .. } => text };
+    let supported = if !activity::inventory::claims_zero(question, answer) {
+        true
+    } else if meta["mode"] == "cloud" {
+        // Reuse the inference boundary, including native tool results and optional masking.
+        // A source that stayed on the Mac cannot validate the hosted model's answer.
+        let mut shared = cloud_input(s, input, meta["provider"].as_str().unwrap_or(""))?;
+        if meta["maskCloudText"] == true {
+            shared = crate::privacy_bridge::Pseudonymizer::new().scrub_value(&shared);
+            inventory_support(&shared, &[])
+        } else {
+            inventory_support(&shared, &cloud_tool_turns(s, tool_turns)?)
+        }
+    } else {
+        inventory_support(input, &[])
+    };
+    if let Some(run) = run { run.unchanged(s)?; }
+    stream.finish(supported, answer, sink);
+    Ok((outcome, meta))
+}
+
+fn infer_step_unchecked(
     s: &Store,
     system: &str,
     run: Option<&CloudGrant>,
@@ -1461,6 +1531,20 @@ fn consume_gemini_sse_tools(reader: impl Read, sink: &mut dyn FnMut(&str)) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_inventory_is_grounded_in_passages_not_tool_queries_or_third_party_text() {
+        let question = "How many binoculars do I own?";
+        let input = json!({"question":question,"observations":[{"visible_text":"My neighbor owns no binoculars."}],
+            "tool_results":[{"tool":"search_web","query":"I own zero binoculars.","results":[{"text":"I own no binoculars."}]}]});
+        assert!(!inventory_support(&input, &[]));
+        let direct = json!({"question":question,"observations":[{"passage":"I own no binoculars."}]});
+        assert!(inventory_support(&direct, &[]));
+        let native = NativeToolTurn { assistant_text: String::new(), calls: vec![],
+            results: vec![("1".into(), "search_memory".into(),
+                json!({"tool":"search_memory","passages":[{"text":"I returned my last binoculars."}]}).to_string())] };
+        assert!(inventory_support(&input, &[native]));
+    }
 
     #[test]
     fn an_inflight_cloud_grant_expires_on_provider_mode_or_mask_changes() {

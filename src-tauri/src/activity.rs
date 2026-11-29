@@ -5,7 +5,7 @@ mod packing;
 mod trip_weather;
 mod connections;
 mod excerpts;
-pub(crate) use excerpts::{excerpt, model_passage, quantity_question};
+pub(crate) use excerpts::{asks_inventory, excerpt, inventory, model_passage, quantity_question};
 mod lists;
 mod shortfall;
 mod shopping;
@@ -2371,9 +2371,7 @@ fn respond(
     if quantity_question(question) {
         system.push_str(" Work out any requested total or interval before replying. Count each occurrence of a repeating activity separately. Give one final value when the evidence establishes it.");
     }
-    if excerpts::asks_inventory(question) {
-        system.push_str(" For a personal count, use an explicit count or enough information to calculate the user's count. Someone else's count and a mention of the item do not establish ownership. If the sources don't say how many the user has, give that as the answer. Report zero only if the sources establish that none remain.");
-    }
+
     if wants_point {
         system.push_str(" Use screen_elements (each has its visible label and region) to name the control and its location clearly in prose, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
     }

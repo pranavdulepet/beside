@@ -1,3 +1,6 @@
+#[path = "excerpts/inventory.rs"]
+pub(crate) mod inventory;
+
 use crate::{conversation::words, desk_tools::asked_speaker};
 use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
@@ -357,7 +360,7 @@ fn targeted_fact(body: &str, question: &str, budget: usize) -> Option<String> {
     )
 }
 
-pub(super) fn asks_inventory(question: &str) -> bool {
+pub(crate) fn asks_inventory(question: &str) -> bool {
     let lower = question_clause(question).to_lowercase();
     lower.starts_with("how many ")
         && ["do i own", "do i have", "do we own", "do we have"]
