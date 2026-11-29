@@ -6,7 +6,7 @@ Report a vulnerability privately. Include your Beside and macOS versions and ste
 
 Beside encrypts screen history, imported Notes and Mail, search indexes, floating chats and access records with SQLCipher. Each notebook has its own key in macOS Keychain. Provider credentials also live in Keychain. The Markdown notebook, optional screen journals, meeting recordings and exports are readable files. [Storage and retention](docs/guide.md#where-your-data-lives)
 
-Forgetting a screen or removing an import clears its tracked passages and quotes from saved chats. Backups, exports and copies already shared with another app have their own lifetimes. Beside removes its records at the application level.
+Forgetting a screen or removing an import clears replies that depended on it, including follow-ups. Your questions and independent replies stay. An older reply saved without a source ID or identifiable quote can’t always be traced back to the import. Backups, exports and copies already shared with another app have their own lifetimes. Beside removes its records at the application level.
 
 ## What can leave
 
@@ -14,8 +14,7 @@ Forgetting a screen or removing an import clears its tracked passages and quotes
 - **Cloud answers.** The floating assistant can send your question, eligible memories and permitted screen content. Imported Notes and Mail, Messages drafts and folder contents stay out of that route. Personal text visible on an allowed screen can still be sent. Optional masking replaces recognized identifiers. The provider sees the surrounding text. Beside verifies the Tinfoil router’s attestation before sending a prompt. [Sharing controls](docs/guide.md#models-web-search-and-cloud-sharing)
 - **Other services.** Public search sends query terms and can fetch a public result URL. Weather lookups send rounded airport coordinates. Model downloads and catalog checks contact their publishers. Beside verifies recommended downloads against pinned hashes.
 - **App update notices.** Beside makes an unauthenticated request to GitHub's public release metadata at startup and every 12 hours. The request carries no notebook data or account identifier. Choosing the menu item opens the official Mac download in your browser. You replace the app yourself.
-
-**Connected agents.** Each agent uses a revocable credential on a local socket or authenticated loopback connection. You choose its access. Beside logs reads. The receiving app controls what happens to its copy. [Agent access](docs/architecture.md#storage-forgetting-and-sharing)
+- **Connected agents.** Each agent uses a revocable credential on a local socket or authenticated loopback connection. You choose its access. Beside logs reads. The receiving app controls what happens to its copy. [Agent access](docs/architecture.md#storage-forgetting-and-sharing)
 
 ## Checks and limits
 

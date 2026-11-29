@@ -11,9 +11,9 @@ Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, 
 
 ## Updating Beside
 
-Starting in 1.4.24, Beside checks GitHub for new releases when it opens and every 12 hours while it runs. If a newer Mac release is ready, open the Beside menu-bar icon and choose **Beside [version] available…** to open the official ZIP download. Quit Beside, unzip the download, replace the app in the same Applications folder, and reopen it. Your existing notebook opens from its original folder. [Latest download](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip)
+Beside checks GitHub for new releases when it opens and every 12 hours while it runs. If a newer Mac release is ready, open the Beside menu-bar icon and choose **Beside [version] available…** to open the official ZIP download. Quit Beside, unzip the download, replace the app in the same Applications folder, and reopen it. Your existing notebook opens from its original folder. [Latest download](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip)
 
-On an older build, use the download link for your first upgrade to 1.4.24. macOS can ask you to approve a new community-signed build under **System Settings → Privacy & Security**.
+If your copy has no update notice, you can use the same download link. macOS may ask you to approve the community build under **System Settings → Privacy & Security**. If you signed your own copy, use the local installer with the same identity to keep your permissions. [Local installation](development.md#package-and-distribute)
 
 ## Asking from any app
 
