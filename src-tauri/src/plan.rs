@@ -503,6 +503,73 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Exercises a cloud lookup and its follow-up entirely on loopback"]
+    fn mixed_recall_keeps_search_available_without_sending_the_private_answer() {
+        use crate::{activity, app};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Store::with_key(tmp.path().into(), &[52; 32]).unwrap();
+        app::setup(&s).unwrap();
+        s.put("provider", &json!({"id":"ChatGPT","standalone":true,"model":"fixture"})).unwrap();
+        s.set("brainSettings", &json!({"mode":"cloud","provider":"ChatGPT","cloudConsent":true})).unwrap();
+        activity::configure(&s, &json!({"scope":"displays"})).unwrap();
+        let cfg = activity::configure(&s, &json!({"enabled":true})).unwrap();
+
+        let question = "How many lanterns do I own?";
+        let screen = "How many lanterns do I own? My lantern inventory is unfinished.";
+        activity::ingest(&s, &cfg, &json!({"source":"display","title":question,"body":screen}),
+            chrono::Utc::now().timestamp()).unwrap();
+        let notes = json!([["ledger","Storage ledger","I own seven lanterns. Private marker winter-seam."]]);
+        activity::imported::import_notes(&s, notes.to_string().as_bytes(), &s.get("activityEpoch").unwrap()).unwrap();
+        let ranked = activity::search_for_agent(&s, question).unwrap();
+        assert_eq!(ranked[0]["source"], "display");
+        assert!(ranked.iter().any(|r| r["source"] == "import-note"));
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        TEST_PORT.set(Some(server.server_addr().to_ip().unwrap().port()));
+        let answer = "The shared inventory doesn’t give a count.";
+        let worker = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for hop in 0..2 {
+                let mut req = server.recv_timeout(std::time::Duration::from_secs(8)).unwrap().unwrap();
+                let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+                let search = hop == 0 && body["tools"].as_array().is_some_and(|tools|
+                    tools.iter().any(|t| t["name"] == "search_memory"));
+                requests.push(body);
+                let reply = if search {
+                    event(json!({"type":"response.output_item.done","item":{
+                        "type":"function_call","call_id":"recall","name":"search_memory",
+                        "arguments":json!({"query":"lantern inventory"}).to_string()}}))
+                } else {
+                    event(json!({"type":"response.output_text.delta","delta":answer}))
+                };
+                let stream = reply + &event(json!({"type":"response.completed"}));
+                req.respond(tiny_http::Response::from_string(stream)).unwrap();
+                if !search { break; }
+            }
+            requests
+        });
+        let reply = app::action(&s, "activityAsk", &json!({
+            "text":question, "allowGeneral":true, "ignoreScreen":true
+        }));
+        TEST_PORT.set(None);
+        let requests = worker.join().unwrap();
+        let reply = reply.unwrap();
+        assert_eq!(reply["answer"], answer);
+        assert_eq!(reply["brain"]["mode"], "cloud");
+        assert_eq!(requests.len(), 2, "the model must be able to search again");
+        for body in &requests {
+            let text = body.to_string();
+            assert!(text.contains("lantern inventory is unfinished"));
+            assert!(!text.contains("seven lanterns") && !text.contains("winter-seam"));
+        }
+        let output = requests[1]["input"].as_array().unwrap().iter()
+            .find(|item| item["type"] == "function_call_output").unwrap();
+        assert_eq!(output["call_id"], "recall");
+        assert!(output["output"].as_str().unwrap().contains("lantern inventory is unfinished"));
+    }
+
+    #[test]
     #[ignore = "Round-trips request-scoped aliases through a loopback streaming plan"]
     fn masked_companion_and_standalone_questions_restore_the_providers_exact_alias() {
         let tmp = tempfile::tempdir().unwrap();
