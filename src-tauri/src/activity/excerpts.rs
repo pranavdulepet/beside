@@ -357,6 +357,14 @@ fn targeted_fact(body: &str, question: &str, budget: usize) -> Option<String> {
     )
 }
 
+pub(super) fn asks_inventory(question: &str) -> bool {
+    let lower = question_clause(question).to_lowercase();
+    lower.starts_with("how many ")
+        && ["do i own", "do i have", "do we own", "do we have"]
+            .iter()
+            .any(|cue| lower.contains(cue))
+}
+
 pub(super) fn supported_lookup<'a>(
     question: &str,
     passages: impl IntoIterator<Item = &'a str>,
@@ -390,10 +398,7 @@ pub(super) fn supported_lookup<'a>(
     {
         return false;
     }
-    let is_count = lower.starts_with("how many ")
-        && ["do i own", "do i have", "do we own", "do we have"]
-            .iter()
-            .any(|cue| lower.contains(cue));
+    let is_count = asks_inventory(plain);
     let is_location = LOCATION.is_match(plain);
     if !is_count && !is_location {
         return false;
@@ -732,6 +737,14 @@ mod tests {
             place,
             [drawer, "The kiln key is in the lockbox."]
         ));
+    }
+
+    #[test]
+    fn inventory_question_distinguishes_ownership_from_general_counts() {
+        assert!(asks_inventory("How many binoculars do I own?"));
+        assert!(asks_inventory("How many chairs do we have?"));
+        assert!(!asks_inventory("How many people own chairs?"));
+        assert!(!asks_inventory("Where did I buy my binoculars?"));
     }
 
     #[test]
