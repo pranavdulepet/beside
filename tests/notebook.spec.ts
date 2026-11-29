@@ -214,6 +214,7 @@ test('brushstroke, real local prediction, correction, history and persisted shee
 test('first reading shows a recent reply and leaves older history for idle time', async ({
   page,
 }) => {
+  test.slow(!!process.env.CI, 'Verifies the model and grades a held-out reply on the runner CPU.');
   const {core, rpc, folder} = await fixtureNotebook();
   try {
     // Keep this whole conversation in the permanent evaluation split.
@@ -259,14 +260,14 @@ test('first reading shows a recent reply and leaves older history for idle time'
       .getByRole('button', {name: 'Use a model on this Mac', exact: true})
       .click();
 
-    await expect(page.getByText('Ready to think on this Mac.')).toBeVisible();
+    await expect(page.getByText('Ready to think on this Mac.')).toBeVisible({timeout: modelTurnTimeout});
     // Simulate a reading already requested on a previous build.
     await rpc('pickSource', {kind: 'export'});
     await rpc('beginFirstReading', {notify: false});
     await page.reload();
     await expect(
       page.getByText('Beside hid 1 reply before making its guess.'),
-    ).toBeVisible({timeout: 90000});
+    ).toBeVisible({timeout: modelTurnTimeout});
     await page
       .getByText('Which paper for the new print?', {exact: true})
       .click();
@@ -355,7 +356,7 @@ test('first reading survives a reloaded window and resumes a scored notebook aft
     );
     await expect
       .poll(async () => (await notebook.rpc('state')).scores.length, {
-        timeout: 60000,
+        timeout: modelTurnTimeout,
       })
       .toBeGreaterThan(0);
     const before = await notebook.rpc('state');
@@ -2344,7 +2345,9 @@ test('floating assistant reads an unopened local document and manages daily scre
     );
     if (process.env.BESIDE_TEST_INKLING === '1') await rpc('fixtureInkling');
     else await rpc('model', {runtime: 'Ollama', name: 'llama3.2:3b'});
+    let holdRecallAnswer: Promise<void> | undefined;
     await page.exposeFunction('assistantIPC', async (op: string, args: any) => {
+      if (op === 'activityAsk' && holdRecallAnswer) await holdRecallAnswer;
       if (op === 'activitySettings')
         return {...(await rpc(op, args)), screenPermission: true};
       if (op === 'activityAddFolder') return rpc('fixtureDocumentFolder');
@@ -2432,7 +2435,17 @@ test('floating assistant reads an unopened local document and manages daily scre
       });
       observer.observe(document.body, {childList: true, subtree: true});
     });
-    await recall.click();
+    // Prove the exact passage paints even while the model is unable to answer.
+    let releaseAnswer!: () => void;
+    holdRecallAnswer = new Promise<void>(resolve => { releaseAnswer = resolve; });
+    try {
+      await recall.click();
+      await expect(page.locator('.recall-preview blockquote')).toContainText(/Wren press/i);
+      await expect.poll(() => page.evaluate(() => performance.getEntriesByName('passage-paint').length)).toBe(1);
+    } finally {
+      releaseAnswer();
+      holdRecallAnswer = undefined;
+    }
     await expect(page.locator('.activity-turn .reply').last()).toContainText(
       /Wren press/i,
       {timeout: 120000},
@@ -2452,7 +2465,10 @@ test('floating assistant reads an unopened local document and manages daily scre
       };
     });
     console.log('Local screen recall timing (ms)', timing);
-    expect(timing.firstPaintMs).toBeLessThan(1000);
+    // Track the one-second target on a physical Mac. Hosted virtual CPUs share
+    // scheduling time; the ordering assertion above applies to both environments.
+    const paintBudgetMs = process.env.CI ? 3000 : 1000;
+    expect(timing.firstPaintMs).toBeLessThan(paintBudgetMs);
     await expect(page.locator('.activity-turn .activity-source')).toHaveCount(
       0,
     );
@@ -2498,7 +2514,7 @@ test('floating assistant reads an unopened local document and manages daily scre
     await input.press('Enter');
     const menuMs = Math.round(await painted);
     console.log('Return to painted menu and exact quote (ms)', menuMs);
-    expect(menuMs).toBeLessThan(1000);
+    expect(menuMs).toBeLessThan(paintBudgetMs);
     await page.getByRole('button', {name: 'What Beside knows'}).click();
     await page.getByRole('button', {name: 'Sources', exact: true}).click();
     await page.getByRole('button', {name: 'Pause', exact: true}).click();

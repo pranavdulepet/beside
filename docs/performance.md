@@ -2,7 +2,7 @@
 
 In Beside 1.4.20, Inkling found a detail in a saved note and finished a cited answer in **5.2 seconds**. Questions over a long conversation history took **35.6 seconds** to finish at the median. Both measurements used an Apple M4 Pro with 48 GB of unified memory, macOS 26.5.2 and the 11.7 GB Inkling 2 Mini model.
 
-These timings and accuracy scores were measured on 1.4.20. The 1.4.23 privacy and notebook compatibility patch has its own regression tests. [Release evaluation](https://github.com/pranavdulepet/beside/releases/tag/mac-1.4.20) · [Changes through 1.4.23](https://github.com/pranavdulepet/beside/compare/mac-1.4.20...mac-1.4.23)
+The timing table and accuracy scores below come from the 1.4.20 evaluation. The saved-screen preview was timed separately on 1.4.23. [Release evaluation](https://github.com/pranavdulepet/beside/releases/tag/mac-1.4.20) · [Changes through 1.4.23](https://github.com/pranavdulepet/beside/compare/mac-1.4.20...mac-1.4.23)
 
 ## How long does an answer take?
 
@@ -13,6 +13,8 @@ These timings and accuracy scores were measured on 1.4.20. The 1.4.23 privacy an
 | 14 questions over saved conversation histories, fresh notebook and model process per question | 31.5 s median | 35.6 s median |
 
 The timer started when the floating assistant’s backend received the question. It includes finding the evidence and generating the reply. Opening the sheet, capturing the screen, typing and drawing the answer are outside the measurement. The workshop cases ran in sequence with prepared sources. On the fresh histories, first words ranged from 1.9 to 45.7 seconds. The 8 GB and 16 GB setup recommendations use different models. Their answer times have yet to be measured.
+
+A saved screen has a separate shortcut to its evidence. In the 1.4.23 browser test, the first exact quote appeared **0.40 seconds** after clicking Ask on the release Mac and **1.20 seconds** on GitHub’s virtual Mac. The corresponding full answers arrived within 2.9 and 13.1 seconds. Each figure comes from one run on that machine. [Screen recall test](../tests/notebook.spec.ts) · [Hosted timing log](https://github.com/pranavdulepet/beside/actions/runs/46226190788/job/141231708934)
 
 ## How often did it get the answer right?
 
