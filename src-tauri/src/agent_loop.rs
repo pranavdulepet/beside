@@ -213,7 +213,7 @@ fn strip_tool_lines(raw: &str) -> String {
 
 // A model may also see a notebook or a tool result. Only words from the
 // person's request and ordinary search qualifiers may become outbound terms.
-fn public_tool_query(query: &str, question: &str) -> Option<String> {
+pub(crate) fn public_tool_query(query: &str, question: &str) -> Option<String> {
     let clean = sanitize_web_query(query)?;
     let original = question.to_lowercase();
     let words: std::collections::HashSet<_> = original.split(|c: char| !c.is_alphanumeric()).collect();

@@ -1381,7 +1381,6 @@ export function ActivitySheet({
     [error, fail] = useState('');
   const busy = !!pendingQuestion;
   const [spoken, setSpoken] = useState<number | null>(null);
-  const [webOverride, setWebOverride] = useState(false);
   const [brainTab, setBrainTab] = useState<'local' | 'cloud' | undefined>(undefined);
   const [setupCloudPending, setSetupCloudPending] = useState(false);
   useEffect(() => {
@@ -1606,7 +1605,6 @@ export function ActivitySheet({
     } catch (e) { fail(String(e)); }
   }
   const [provider, route] = useState('');
-  useEffect(() => {setWebOverride(false);}, [chatId, provider]);
   const [selection, renderSelection] = useState('');
   const activeSelection = useRef('');
   const readPendingSelection = useRef<() => Promise<void>>(() => Promise.resolve());
@@ -1974,8 +1972,7 @@ export function ActivitySheet({
   async function submitTyped() {
     const question = field.current?.value ?? text;
     if (!question.trim() || busy || submittingTyped.current) return;
-    if (webOverride || /^\/web\s/i.test(question)) {
-      setWebOverride(false);
+    if (/^\/web\s/i.test(question)) {
       return ask(question.replace(/^\/web\s+/i, ''), undefined, '', null, undefined, false, undefined, undefined, true);
     }
     if (close) return ask(question);
@@ -3159,11 +3156,9 @@ export function ActivitySheet({
                     ? 'Write a follow-up…'
                     : provider
                       ? 'Ask ' + provider + '…'
-                      : webOverride
-                        ? 'Search the public web…'
-                        : turns.length
-                          ? 'Ask a follow-up…'
-                          : 'Ask Beside…'
+                      : turns.length
+                        ? 'Ask a follow-up…'
+                        : 'Ask Beside…'
                 }
                 onChange={e => {
                   inputRevision.current++;
@@ -3181,21 +3176,6 @@ export function ActivitySheet({
                 }}
               />
             </label>
-            {!busy && !provider && (webOverride || text.trim()) && (
-              <button
-                type="button"
-                className={webOverride ? 'composer-web active' : 'composer-web'}
-                aria-pressed={webOverride}
-                aria-label="Search public web"
-                title={webOverride ? 'Public web search on (click to turn off)' : 'Force public web search'}
-                onClick={() => {
-                  setWebOverride(v => !v);
-                  field.current?.focus();
-                }}
-              >
-                Web
-              </button>
-            )}
             {busy ? (
               <button
                 type="button"

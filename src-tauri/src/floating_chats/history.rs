@@ -58,7 +58,7 @@ pub(crate) struct HistoryInputs(Vec<(Option<String>, BTreeSet<String>)>);
 
 impl HistoryInputs {
     pub(crate) fn record(self, reply: &mut Value) {
-        if !reply["brain"].is_object() {
+        if reply["historyTracked"] == true || !reply["brain"].is_object() {
             return;
         }
         reply["historyTracked"] = json!(true);
@@ -203,6 +203,9 @@ mod tests {
         let mut local = json!({"brain":{"mode":"local"}});
         history.record(&mut local);
         assert_eq!(local["sourceInputs"], json!(["apple-note:a"]));
+        let mut public = json!({"brain":{"mode":"local"},"historyTracked":true,"webSources":[{"title":"Public reference"}]});
+        prepare(&s, &mut request).unwrap().record(&mut public);
+        assert!(public["sourceInputs"].is_null());
         let mut cloud = json!({"brain":{"mode":"cloud","provider":"ChatGPT"}});
         prepare(&s, &mut request).unwrap().record(&mut cloud);
         assert!(cloud["sourceInputs"].is_null());

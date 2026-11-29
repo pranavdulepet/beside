@@ -399,7 +399,7 @@ test('reading only on summon survives a restart and never starts the observer', 
   } finally { await closeNotebook(book); }
 });
 
-test('Web in the composer isolates public topics and lets a new private request stay local', async ({page}) => {
+test('public search needs no control and a private request stays local', async ({page}) => {
   const book = await fixtureNotebook();
   try {
     await book.rpc('companionSetup', {step: 'ready'});
@@ -422,8 +422,8 @@ test('Web in the composer isolates public topics and lets a new private request 
     const search = page.getByRole('button', {name: 'Search public web'});
     await expect(search).toHaveCount(0);
     async function privateLookup() {
-      await field.fill('Find this in my email');
-      await search.click();
+      await field.fill('/web Find this in my email');
+      await expect(search).toHaveCount(0);
       await field.press('Enter');
       await expect(page.locator('.activity-turn .reply').last()).toContainText('What public topic');
       expect(last.forceWeb).toBe(true);

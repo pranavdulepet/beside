@@ -1,5 +1,5 @@
 mod fallback;
-use crate::{local, plan, store::*};
+use crate::{plan, store::*};
 use chrono::{Datelike, Days, NaiveDate};
 use serde_json::{json, Value};
 use std::{collections::HashSet, io::Read, time::Duration};
@@ -167,7 +167,7 @@ pub fn prepare(
             end.format("%B %-d, %Y")
         )
     } else {
-        let query = if let Some(terms) = standalone {
+        let query = if let Some(terms) = standalone.as_deref() {
             terms
         } else if general.len() >= 4 && !general.eq_ignore_ascii_case("none") {
             general
@@ -180,6 +180,11 @@ pub fn prepare(
             .collect::<Vec<_>>()
             .join(" ")
     };
+    if !is_outing && standalone.is_none() && (!public_typed_lookup(q)
+        || !public_typed_lookup(&query) || crate::agent_loop::public_tool_query(&query, q).is_none()) {
+        // Keep answering on the notebook when a planner borrowed private context.
+        return None;
+    }
     if crate::agent_loop::sanitize_web_query(&query).is_none() {
         return Some(json!({"status":"private"}));
     }
@@ -192,6 +197,22 @@ pub fn introduction(web: &Value) -> &'static str {
         _ if web["outing"]==true=>"I’ll check the venue listings for a plan that fits.",
         _=>"I can look that up and bring back the source.",
     }
+}
+
+// A search outage is a completed turn. Only general background can come from
+// the local model. Current facts and exact quotations require a live source.
+pub(crate) fn without_sources(question: &str, background: impl FnOnce() -> Option<String>) -> String {
+    let lower = question.to_lowercase();
+    let needs_evidence = ["today", "tomorrow", "current", "latest", "now", "weekend", "weather", "forecast",
+        "price", "fare", "open", "score", "schedule", "date", "chapter", "citation", "cite", "quote", "source",
+        "version", "release", "news", "who won", "exchange rate", "temperature", "this week"]
+        .iter().any(|term| lower.contains(term));
+    if !needs_evidence {
+        if let Some(text) = background().filter(|s| !s.trim().is_empty()) {
+            return format!("I couldn’t verify this online.\n\n{}", text.trim());
+        }
+    }
+    "I couldn’t verify that from a public source right now.".to_owned()
 }
 pub fn public_url(raw: &str) -> bool {
     let Ok(u) = url::Url::parse(raw) else { return false };
@@ -269,7 +290,7 @@ fn parse(raw: &str) -> Res<Vec<Value>> {
                 .filter(|l| !l.trim().is_empty())
                 .collect::<Vec<_>>()
                 .join("\n");
-            sources.push(json!({"title":title.trim().chars().take(180).collect::<String>(),"url":url,"excerpt":content.chars().take(2600).collect::<String>()}));
+            sources.push(json!({"title":title.trim().chars().take(180).collect::<String>(),"url":url,"excerpt":content.chars().take(7200).collect::<String>()}));
             if sources.len() == 8 {
                 return Ok(sources);
             }
@@ -614,14 +635,17 @@ pub fn complete(s: &Store, turn: &mut Value, model: &Value, notes: &[Value]) -> 
         .ok_or("Missing search query.")?
         .to_owned();
     let outing = turn["web"]["outing"] == true;
-    let pages = research(&query, outing, turn["web"]["city"].as_str())?;
+    let results = research(&query, outing, turn["web"]["city"].as_str());
+    let unavailable = results.is_err();
+    let pages = results.unwrap_or_default();
     if pages.is_empty() {
-        turn["reply"] = json!(if outing {
-            "I couldn’t verify a weekend option in town with current venue details. I’d broaden the activity or try a nearby town."
-        } else {
-            "I couldn’t find a source for that search. Try a broader topic."
+        let reply = without_sources(&query, || {
+            if !crate::models::on_device(model) { return None }
+            plan::think(s, model, "offline background", OFFLINE_BACKGROUND, &json!({"question":query}), 120, None).ok()
         });
-        turn["web"]["status"] = json!("empty");
+        turn["reply"] = json!(reply);
+        turn["web"]["sources"] = json!([]);
+        turn["web"]["status"] = json!(if unavailable { "retry" } else { "empty" });
         turn["web"]["checkedAt"] = json!(now());
         return Ok(());
     }
@@ -673,6 +697,8 @@ pub fn complete(s: &Store, turn: &mut Value, model: &Value, notes: &[Value]) -> 
     turn["web"]["status"] = json!("done");
     Ok(())
 }
+
+pub(crate) const OFFLINE_BACKGROUND: &str = "Give one useful sentence of stable background about the question. A web search found no usable evidence. Never claim to have verified anything, invent links or quotations, or guess a live fact.";
 
 #[cfg(test)]
 mod tests {
@@ -918,6 +944,13 @@ pub fn floating_lookup(question: &str) -> bool {
         "release date",
         "fact check",
         "fact-check",
+        "which chapter",
+        "which source",
+        "primary source",
+        "original source",
+        "should i cite",
+        "can i cite",
+        "where was this published",
         "is it open",
         "are they open",
         "open on saturday",
@@ -1036,6 +1069,7 @@ pub(crate) fn evidence(pages: &[Value], query: &str) -> Vec<Value> {
                 .unwrap_or("")
                 .lines()
                 .map(str::trim)
+                .flat_map(crate::activity::source_sentences)
                 .filter(|line| {
                     !line.is_empty()
                         && !line.starts_with("http")
@@ -1082,7 +1116,7 @@ pub(crate) fn evidence(pages: &[Value], query: &str) -> Vec<Value> {
             let quote = ranked
                 .first()
                 .map(|(_, j)| {
-                    let heading = short_quote(lines[*j]);
+                    let heading = crate::activity::source_window(lines[*j], &subject, 300);
                     if let Some(value) = lines.get(j + 1).filter(|v| v.chars().count() <= 14) {
                         format!("{heading}\n{value}")
                     } else {
@@ -1092,7 +1126,7 @@ pub(crate) fn evidence(pages: &[Value], query: &str) -> Vec<Value> {
                 .unwrap_or_default();
             let excerpts: Vec<_> = indices
                 .iter()
-                .map(|j| lines[*j].chars().take(330).collect::<String>())
+                .map(|j| crate::activity::source_window(lines[*j], &subject, 330))
                 .collect();
             json!({"number":i+1,"title":page["title"],"quote":quote,"lines":excerpts})
         })
@@ -1100,7 +1134,7 @@ pub(crate) fn evidence(pages: &[Value], query: &str) -> Vec<Value> {
 }
 
 /// A direct "search the web for X" supplies its own outbound terms.
-pub(crate) fn dictated_query(q: &str) -> Option<&str> {
+fn explicit_terms(q: &str) -> Option<&str> {
     let raw = q.trim().trim_end_matches(['.', '?', '!']);
     let lower = raw.to_ascii_lowercase();
     let prefix = [
@@ -1112,7 +1146,11 @@ pub(crate) fn dictated_query(q: &str) -> Option<&str> {
     ]
         .into_iter()
         .find(|p| lower.starts_with(p))?;
-    let terms = raw.get(prefix.len()..)?.trim();
+    Some(raw.get(prefix.len()..)?.trim())
+}
+
+pub(crate) fn dictated_query(q: &str) -> Option<&str> {
+    let terms = explicit_terms(q)?;
     let words = terms.to_lowercase();
     if terms.len() < 4
         || terms.len() > 220
@@ -1136,7 +1174,7 @@ pub(crate) fn dictated_query(q: &str) -> Option<&str> {
                     | "i"
             )
         })
-        || local::sensitive(terms)
+        || !public_typed_lookup(terms)
         || crate::agent_loop::sanitize_web_query(terms).is_none()
     {
         return None;
@@ -1146,6 +1184,15 @@ pub(crate) fn dictated_query(q: &str) -> Option<&str> {
 #[cfg(test)]
 mod floating_tests {
     use super::*;
+    #[test]
+    fn the_quoted_passage_keeps_the_evidence_at_the_end_of_a_web_paragraph() {
+        let target = "The catalogue identifies the manuscript as folio 37.";
+        let text = format!("{} {target}", "The preface describes the collection. ".repeat(30));
+        let page = json!({"title":"Archive catalogue","excerpt":text});
+        let evidence = evidence(&[page], "Which folio identifies the manuscript?");
+        assert_eq!(evidence[0]["quote"], target);
+        assert!(evidence[0]["lines"].as_array().unwrap().contains(&json!(target)));
+    }
     #[test]
     fn short_values_stay_with_their_labels_in_search_evidence() {
         let pages = [
@@ -1235,7 +1282,8 @@ pub fn public_typed_lookup(q: &str) -> bool {
     let normalized = PROTOCOL.replace_all(q, "technology ");
     let q = normalized.as_ref();
     let lower = q.to_lowercase();
-    let words = lower.replace("this weekend", "weekend").replace("is it raining", "rain").replace("what time is it", "time");
+    let words = lower.replace("this weekend", "weekend").replace("is it raining", "rain").replace("what time is it", "time")
+        .replace("should i cite", "citation").replace("can i cite", "citation");
     !words.split(|c: char| !c.is_alphabetic()).any(|w| {
         matches!(
             w,
@@ -1257,6 +1305,8 @@ pub fn public_typed_lookup(q: &str) -> bool {
                 | "client"
                 | "internal"
                 | "private"
+                | "confidential"
+                | "coworker" | "colleague" | "inbox" | "reservation"
         )
     }) && !q.contains(['/', '@', '#', ':', '\\', '\n'])
         && !crate::local::sensitive(q)
@@ -1266,12 +1316,38 @@ pub fn public_typed_lookup(q: &str) -> bool {
 
 /// A public question that can be answered from the user's own terms alone.
 /// Outings and references to the user's work keep their contextual routes.
-pub(crate) fn standalone_query(question: &str) -> Option<&str> {
+pub(crate) fn standalone_query(question: &str) -> Option<String> {
     let q = question.trim();
     if current_screen_question(q) || outing(q, &Value::Null) {
         return None;
     }
-    dictated_query(q).or_else(|| (floating_lookup(q) && public_typed_lookup(q)).then_some(q))
+    if let Some(terms) = dictated_query(q) {
+        return Some(terms.to_owned());
+    }
+    if !floating_lookup(q) || !public_typed_lookup(q) {
+        return None;
+    }
+    let terms = explicit_terms(q).unwrap_or(q);
+    if let Some(safe) = crate::agent_loop::sanitize_web_query(terms) {
+        return Some(safe);
+    }
+    // A historical author can look just like a private contact to the Mac's
+    // name recognizer. Search the remaining subject. Never send the masked name.
+    static PERSON: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r"\[person-[0-9a-f]{6}\](?:['’]s)?").unwrap());
+    let audited = crate::sources::audit(terms)?;
+    if !PERSON.is_match(&audited) {
+        return None;
+    }
+    let without_names = PERSON.replace_all(&audited, " ");
+    let subject = without_names.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A name alone, or just a request to find someone, has no public subject.
+    let informative = crate::conversation::words(&subject);
+    if informative.len() < 2 || !informative.iter().any(|w|
+        !matches!(w.as_str(), "search"|"find"|"look"|"up"|"contact"|"meet"|"meeting"|"address"|"phone"|"number"|"name"|"email"|"please")) {
+        return None;
+    }
+    crate::agent_loop::sanitize_web_query(&subject)
 }
 
 #[cfg(test)]
@@ -1282,11 +1358,11 @@ mod floating_policy_tests {
     fn both_views_can_look_up_a_public_question_without_a_planner_or_private_context() {
         let day = "2026-11-26".parse().unwrap();
         let q = "What do the official docs say about keyboard shortcuts in Apple Notes?";
-        assert_eq!(standalone_query(q), Some(q));
+        assert_eq!(standalone_query(q).as_deref(), Some(q));
         let plan = prepare(q, &Value::Null, &json!({"web":"unrelated terms"}), &[], day, false).unwrap();
         assert_eq!(plan["query"], q);
         assert_eq!(prepare(q, &Value::Null, &Value::Null, &[], day, true).unwrap()["status"], "private");
-        assert_eq!(standalone_query("Look up Apple Notes shortcuts."), Some("Apple Notes shortcuts"));
+        assert_eq!(standalone_query("Look up Apple Notes shortcuts.").as_deref(), Some("Apple Notes shortcuts"));
         assert_eq!(prepare("What should I do this weekend in my area?", &Value::Null, &Value::Null, &[], day, false).unwrap()["status"], "place");
         assert_eq!(prepare("What should I do this weekend in New York?", &Value::Null, &Value::Null, &[], day, false).unwrap()["city"], "New York");
         for dependent in ["Look up her current price", "What am I looking at right now?",
@@ -1317,6 +1393,39 @@ mod floating_policy_tests {
         ] {
             assert!(!super::public_typed_lookup(q));
         }
+    }
+
+    #[test]
+    fn a_citation_request_keeps_its_public_subject_through_dispatch() {
+        for question in [
+            "Search the web for the chapter of Arrian’s Indica describing Pataliputra’s 64 gates.",
+            "Look up Arrian’s account of Pataliputra’s 64 gates. Which chapter should I cite, and whose account is he quoting?",
+            "Which chapter of the Indica describes the 64 gates at Pataliputra?",
+        ] {
+            let query = standalone_query(question).expect(question);
+            assert!(query.contains("64 gates") && query.contains("Pataliputra"), "{query}");
+            assert_eq!(crate::agent_loop::sanitize_web_query(&query).as_deref(), Some(query.as_str()));
+            let mut calls = 0;
+            super::search_using(&query, false, |_, args| {
+                calls += 1;
+                assert_eq!(args["query"], query);
+                Err("offline".into())
+            }, |fallback, _| { assert_eq!(fallback, query); Ok(vec![]) }).ok();
+            assert_eq!(calls, 1);
+        }
+        for private in ["Look up my client’s meeting in the Indica", "Search for the chapter in my email",
+            "Look up the chapter at /Users/me/Notes", "Look up the source from member@example.org",
+            "Search the web for Morgan Testperson"] {
+            assert!(standalone_query(private).is_none(), "{private}");
+        }
+    }
+
+    #[test]
+    fn search_outages_never_supply_unverified_citations_or_live_numbers() {
+        for q in ["Which chapter should I cite?", "Opening hours tomorrow?", "What is the latest fare?"] {
+            assert!(without_sources(q, || panic!("requires public evidence")).contains("couldn’t verify"));
+        }
+        assert!(without_sources("Explain how a sundial works", || Some("the shadow tracks the Sun.".into())).contains("shadow"));
     }
 }
 

@@ -980,7 +980,7 @@ pub fn ask_with(s: &Store, a: &Value, sink: &mut dyn FnMut(&str)) -> Res<Value> 
     let public_query = web_search::standalone_query(q).filter(|_| {
         !has_files && !requests_picture(&q.to_lowercase()) && forced.or(matched).is_none()
     });
-    let routing = if let Some(query) = public_query {
+    let routing = if let Some(query) = public_query.as_deref() {
         json!({"quick":true,"selector":"built-in","web":query})
     } else {
         desk_tools::select(s, selector, q, last, &menu, at)?
@@ -1203,13 +1203,7 @@ pub fn ask_with(s: &Store, a: &Value, sink: &mut dyn FnMut(&str)) -> Res<Value> 
     turn["files"] = json!(added);
     turn["imagePrompt"] = json!(image_prompt);
     if turn["web"]["status"] == "ready"
-        && (if turn["web"]["outing"] == true {
-            s.get("autoListings")? != false
-        } else {
-            let query = turn["web"]["query"].as_str().unwrap_or("");
-            web_search::standalone_query(q) == Some(query)
-                || (query == q && web_search::public_typed_lookup(q))
-        })
+        && (turn["web"]["outing"] != true || s.get("autoListings")? != false)
         && !restricted
     {
         if let Err(e) = web_search::complete(s, &mut turn, &model, &notes) {

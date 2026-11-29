@@ -7,7 +7,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 // Choose within the caller's actual budget. Cutting a larger winning window
 // afterward can remove the only sentence that caused the passage to match.
-fn window(text: &str, query: &HashSet<String>, size: usize) -> String {
+pub(crate) fn window(text: &str, query: &HashSet<String>, size: usize) -> String {
     let chars: Vec<_> = text.chars().collect();
     if chars.len() <= size {
         return text.to_owned();
@@ -149,7 +149,7 @@ fn counted_subject(line: &str, subject: &HashSet<String>) -> Option<usize> {
 
 // End a sentence at punctuation followed by whitespace. This leaves decimals,
 // URLs and times intact and lets the model quote the original statement.
-pub(super) fn sentences(line: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn sentences(line: &str) -> impl Iterator<Item = &str> {
     let mut start = 0;
     line.match_indices(['.', '?', '!'])
         .filter_map(|(index, punctuation)| {
