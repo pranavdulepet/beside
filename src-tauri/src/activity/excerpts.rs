@@ -115,7 +115,7 @@ fn count_subject(question: &str) -> HashSet<String> {
         .map_or_else(HashSet::new, |subject| topics(subject.as_str()))
 }
 
-fn states_count(line: &str, subject: &HashSet<String>) -> bool {
+fn counted_subject(line: &str, subject: &HashSet<String>) -> Option<usize> {
     // "37 coins", "Mummies (4)", or "three of them" about the stated subject.
     // A year, date, or identifier near the subject is not a count.
     static COUNT: LazyLock<Regex> = LazyLock::new(|| {
@@ -125,21 +125,22 @@ fn states_count(line: &str, subject: &HashSet<String>) -> bool {
         .unwrap()
     });
     if subject.is_empty() {
-        return false;
+        return None;
     }
-    COUNT.captures_iter(line).any(|parts| {
+    COUNT.captures_iter(line).find_map(|parts| {
         let whole = parts.get(0).unwrap();
         if line[..whole.start()].ends_with(['-', '–', '—', '/', ':']) {
-            return false;
+            return None;
         }
         let unit = parts.name("unit").or_else(|| parts.name("label")).unwrap();
-        !topics(unit.as_str()).is_disjoint(subject)
+        let relevant = !topics(unit.as_str()).is_disjoint(subject)
             || (unit.as_str().eq_ignore_ascii_case("of")
                 && line[unit.end()..]
                     .split(|c: char| !c.is_alphabetic())
                     .find(|word| !word.is_empty())
                     .is_some_and(|word| word.eq_ignore_ascii_case("them"))
-                && !topics(&line[..whole.start()]).is_disjoint(subject))
+                && !topics(&line[..whole.start()]).is_disjoint(subject));
+        relevant.then_some(whole.start())
     })
 }
 
@@ -193,52 +194,167 @@ fn personal_question(question: &str) -> bool {
         })
 }
 
-fn fact_lines<'a>(body: &'a str, question: &str) -> impl Iterator<Item = &'a str> {
+fn fact_lines<'a>(
+    body: &'a str,
+    question: &str,
+) -> impl Iterator<Item = (&'a str, Option<&'a str>)> {
     let speaker = asked_speaker(question);
     let relevant_role = speaker != "both"
         && (speaker == "assistant" || personal_question(question))
         && body.lines().any(|line| role(line) == Some(speaker));
     let mut current = None;
+    let mut heading = None;
     body.lines()
-        .filter(move |line| {
+        .filter_map(move |line| {
+            let label = line.trim().trim_start_matches('#').trim();
+            let date = label.strip_prefix("Date:").unwrap_or(label).trim();
+            if !date.is_empty() && date.len() <= 10 && record_date(date).is_some() {
+                heading = Some(label);
+                return None;
+            }
             if let Some(author) = role(line) {
                 current = Some(author);
             }
-            !relevant_role || current == Some(speaker)
+            (!relevant_role || current == Some(speaker)).then_some((line, heading))
         })
-        .flat_map(sentences)
-        .filter(|sentence| !sentence.ends_with('?'))
+        .flat_map(|(line, heading)| sentences(line).map(move |text| (text, heading)))
+        .filter(|(text, _)| !text.ends_with('?'))
+}
+
+// Only take the one-call shortcut when the sentence asserts the requested fact.
+// A nearby number can belong to someone else or describe a purchase, a plan, or a date.
+static POSSESSION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:i|we)(?:(?:['’]ve| have) got| (?:now |currently |still )?(?:own|have|keep))(?: (?:now|currently|exactly|only|just|a total of))?\s*$").unwrap()
+});
+static QUALIFIED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:no longer|not|never|missing|lost|unsure|unknown|maybe|might|could|if|will|used to|can['’]t|don['’]t|couldn['’]t|didn['’]t)\b").unwrap()
+});
+static REVISION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:now|currently|correction|corrected|instead|no longer|moved|updated)\b")
+        .unwrap()
+});
+static PLACE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:(?:is|are|keep|kept|store|stored|put|left|leave|collect|retrieve|pick up)\b[^.!?]*?\b(?P<place>in|on|at|under|inside|behind|from)|moved\b[^.!?]*?\b(?P<to>to))\s+(?:the |a |my |our )?[\p{L}\d]+").unwrap()
+});
+
+fn continues_fact(text: &str) -> bool {
+    static BACK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:it|them|those|any|none)\b").unwrap());
+    static ACTION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:i|we) (?:[\p{L}]+ ){1,2}(?:it|them)\b").unwrap());
+    BACK.is_match(text)
+        && (REVISION.is_match(text) || QUALIFIED.is_match(text) || ACTION.is_match(text))
+}
+
+fn record_date(text: &str) -> Option<chrono::NaiveDate> {
+    static DATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^(?:(?:user|me|human|date):\s*)?|\b(?:as of|on|by|updated|dated)\s+)[\[(]?(\d{4}[-/]\d{2}[-/]\d{2})\b").unwrap()
+    });
+    let date = DATE.captures(text)?.get(1)?.as_str();
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .or_else(|_| chrono::NaiveDate::parse_from_str(date, "%Y/%m/%d"))
+        .ok()
 }
 
 fn targeted_fact(body: &str, question: &str, budget: usize) -> Option<String> {
     let clause = question_clause(question);
     let query = topics(clause);
     let subject = count_subject(clause);
-    // Unrelated numbers are poor evidence. Require a matching subject and keep
-    // the full statement that ties the subject to its value.
-    let mut lines: Vec<_> = fact_lines(body, question)
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let overlap = topics(line).intersection(&query).count();
-            let length = line.chars().count();
-            (overlap > 0 && QUANTITY.is_match(line) && length <= budget)
-                .then(|| (index, line, states_count(line, &subject), overlap, length))
-        })
-        .collect();
-    lines
-        .sort_by_key(|&(index, _, count, overlap, _)| (std::cmp::Reverse((count, overlap)), index));
-    let &(index, first, count, overlap, length) = lines.first()?;
-    if let Some(&(next, second, direct, hits, other)) = lines.get(1) {
-        if ((count && direct) || hits == overlap) && length + other + 3 <= budget && first != second
+    let as_of = record_date(clause);
+    let cutoff = as_of.or_else(|| reference_time(question).and_then(record_date));
+    let numeric = quantity_question(clause);
+    struct Candidate {
+        index: usize,
+        quote: String,
+        length: usize,
+        overlap: usize,
+        direct: bool,
+        revision: bool,
+        owned: bool,
+        date: Option<chrono::NaiveDate>,
+        in_scope: bool,
+    }
+    let mut lines = Vec::new();
+    let mut records = fact_lines(body, question).enumerate().peekable();
+    while let Some((index, (text, heading))) = records.next() {
+        let overlap = topics(text).intersection(&query).count();
+        if overlap == 0 {
+            continue;
+        }
+        // An update can name its subject in the preceding sentence only.
+        let follow = records.peek().and_then(|(_, (next, next_heading))| {
+            (*next_heading == heading && continues_fact(next)).then_some(*next)
+        });
+        let revision = REVISION.is_match(text) || follow.is_some();
+        if numeric && !revision && !QUANTITY.is_match(text) {
+            continue;
+        }
+        let count = counted_subject(text, &subject);
+        let date = record_date(text).or_else(|| heading.and_then(record_date));
+        let quote = heading
+            .into_iter()
+            .chain([text])
+            .chain(follow)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let length = quote.chars().count();
+        if length > budget {
+            continue;
+        }
+        lines.push(Candidate {
+            index,
+            quote,
+            length,
+            overlap,
+            date,
+            revision,
+            direct: count.is_some() || revision || (!numeric && date.is_some()),
+            owned: count.is_some_and(|at| POSSESSION.is_match(&text[..at])),
+            in_scope: date.zip(cutoff).is_none_or(|(stamp, until)| stamp <= until),
+        });
+    }
+    if !numeric && !lines.iter().any(|line| line.direct && line.overlap >= 2) {
+        return None;
+    }
+    // A date orders the records even if a recap is pasted in reverse. For a
+    // current question, an explicit correction can supersede an undated tie.
+    lines.sort_by_key(|line| {
+        std::cmp::Reverse((
+            line.in_scope,
+            line.direct,
+            line.date,
+            as_of.is_none() && line.revision,
+            line.owned,
+            line.overlap,
+            line.index,
+        ))
+    });
+    let best = lines.first()?;
+    let (in_scope, direct, overlap) = (best.in_scope, best.direct, best.overlap);
+    let mut remaining = budget;
+    let mut selected: Vec<Candidate> = Vec::new();
+    for line in lines {
+        if line.in_scope != in_scope
+            || line.direct != direct
+            || (!direct && line.overlap != overlap)
+            || selected.iter().any(|prior| prior.quote == line.quote)
         {
-            return Some(if index < next {
-                format!("{first}\n…\n{second}")
-            } else {
-                format!("{second}\n…\n{first}")
-            });
+            continue;
+        }
+        let cost = line.length + if selected.is_empty() { 0 } else { 3 };
+        if cost <= remaining {
+            selected.push(line);
+            remaining -= cost;
         }
     }
-    Some(first.to_owned())
+    selected.sort_by_key(|line| line.index);
+    Some(
+        selected
+            .into_iter()
+            .map(|line| line.quote)
+            .collect::<Vec<_>>()
+            .join("\n…\n"),
+    )
 }
 
 pub(super) fn supported_lookup<'a>(
@@ -274,7 +390,10 @@ pub(super) fn supported_lookup<'a>(
     {
         return false;
     }
-    let is_count = lower.starts_with("how many ") && personal_question(plain);
+    let is_count = lower.starts_with("how many ")
+        && ["do i own", "do i have", "do we own", "do we have"]
+            .iter()
+            .any(|cue| lower.contains(cue));
     let is_location = LOCATION.is_match(plain);
     if !is_count && !is_location {
         return false;
@@ -287,15 +406,55 @@ pub(super) fn supported_lookup<'a>(
         query.remove(word);
     }
     let minimum = query.len().saturating_sub(1).max(2);
-    passages.into_iter().any(|body| {
-        fact_lines(body, plain).any(|line| {
-            if is_count {
-                states_count(line, &subject)
-            } else {
-                topics(line).intersection(&query).count() >= minimum
+    // A newer, uncertain or contradictory statement can invalidate an earlier
+    // answer. Inspect every relevant passage before deciding that tools can stop.
+    let mut assertion: Option<&str> = None;
+    for body in passages {
+        let mut previous_matched = false;
+        for (line, heading) in fact_lines(body, plain) {
+            if previous_matched && continues_fact(line) {
+                return false;
             }
-        })
-    })
+            previous_matched = false;
+            let relevant = topics(line);
+            if is_count && !relevant.is_disjoint(&subject) {
+                if QUALIFIED.is_match(line) || heading.is_some() || record_date(line).is_some() {
+                    return false;
+                }
+                let Some(at) = counted_subject(line, &subject) else {
+                    if REVISION.is_match(line) {
+                        return false;
+                    }
+                    continue;
+                };
+                if !POSSESSION.is_match(&line[..at]) {
+                    return false;
+                }
+            } else if is_location && relevant.intersection(&query).count() >= minimum {
+                let Some(place) = PLACE.captures(line) else {
+                    return false;
+                };
+                let start = place
+                    .name("place")
+                    .or_else(|| place.name("to"))
+                    .unwrap()
+                    .start();
+                if QUALIFIED.is_match(line)
+                    || topics(&line[..start]).intersection(&query).count() < minimum
+                {
+                    return false;
+                }
+            } else {
+                continue;
+            }
+            if assertion.is_some_and(|prior| !prior.eq_ignore_ascii_case(line)) {
+                return false;
+            }
+            assertion = Some(line);
+            previous_matched = true;
+        }
+    }
+    assertion.is_some()
 }
 
 pub(crate) fn excerpt(body: &str, question: &str) -> String {
@@ -309,7 +468,7 @@ pub(crate) fn model_passage(body: &str, question: &str, size: usize) -> String {
     let query = words(question_clause(question));
     let speaker = asked_speaker(question);
     let asks_about_self = personal_question(question);
-    if quantity_question(question) {
+    if quantity_question(question) || REVISION.is_match(body) || record_date(body).is_some() {
         if let Some(fact) = targeted_fact(body, question, size) {
             return fact;
         }
@@ -484,6 +643,94 @@ mod tests {
         assert!(!supported_lookup(
             "Where do I pick up the workshop tokens? Find today's operating hours too.",
             evidence
+        ));
+    }
+
+    #[test]
+    fn current_count_survives_later_mentions_of_old_counts() {
+        let body = format!("I owned two lanterns. I then owned three lanterns. I now own seven lanterns. In college I owned one lantern. {}", "Work notes. ".repeat(80));
+        let q = "How many lanterns do I own?";
+        let text = model_passage(&body, q, 43);
+        assert!(text.contains("I now own seven lanterns."), "{text}");
+        let all = model_passage(&body, q, 200);
+        assert!(
+            all.contains("two lanterns")
+                && all.contains("three lanterns")
+                && all.contains("seven lanterns")
+        );
+        assert!(!supported_lookup(q, [all.as_str()]));
+    }
+
+    #[test]
+    fn dated_facts_keep_their_original_headers_in_scope() {
+        let body = format!("Date: 2025-05-01\nI own seven lanterns.\nDate: 2025-02-01\nI own three lanterns.\nDate: 2025-01-01\nI own two lanterns.\n{}", "Other supplies. ".repeat(45));
+        let old = model_passage(&body, "How many lanterns did I own as of 2025-03-01?", 55);
+        assert_eq!(old, "Date: 2025-02-01\nI own three lanterns.");
+        let latest = model_passage(&body, "How many lanterns do I own?", 55);
+        assert_eq!(latest, "Date: 2025-05-01\nI own seven lanterns.");
+    }
+
+    #[test]
+    fn a_newer_dated_fact_precedes_older_language_about_now() {
+        let body = format!(
+            "On 2026-06-10 I own nine bowls.\nOn 2026-03-02 I now own three bowls.\n{}",
+            "General notes. ".repeat(30)
+        );
+        assert_eq!(
+            model_passage(&body, "How many bowls do I own?", 46),
+            "On 2026-06-10 I own nine bowls."
+        );
+    }
+
+    #[test]
+    fn pronoun_corrections_travel_with_the_count_they_change() {
+        let q = "How many lanterns do I own?";
+        for change in ["I returned them all.", "I no longer own any."] {
+            let body = format!(
+                "I own four lanterns. {change} {}",
+                "Session ended. ".repeat(40)
+            );
+            let quote = model_passage(&body, q, 80);
+            assert!(
+                quote.contains("four lanterns") && quote.contains(change),
+                "{quote}"
+            );
+            assert!(!supported_lookup(q, [quote.as_str()]));
+        }
+    }
+
+    #[test]
+    fn a_fast_lookup_requires_a_resolved_location_or_personal_count() {
+        let count = "How many lanterns do I own?";
+        assert!(supported_lookup(count, ["I own seven lanterns."]));
+        for text in [
+            "I polished the lanterns on 12 May.",
+            "My neighbor owns two lanterns.",
+            "I repaired three lanterns.",
+        ] {
+            assert!(!supported_lookup(count, [text]));
+        }
+        assert!(!supported_lookup(
+            count,
+            ["I own seven lanterns.", "I own eight lanterns."]
+        ));
+        let place = "Where do I find the kiln key?";
+        let drawer = "The kiln key is in the left drawer.";
+        assert!(supported_lookup(place, [drawer]));
+        for text in [
+            "I still can’t find the kiln key.",
+            "I left a note in the box about the kiln key.",
+            "The kiln key might be in the studio.",
+        ] {
+            assert!(!supported_lookup(place, [text]));
+        }
+        assert!(!supported_lookup(
+            place,
+            ["The kiln key is in the left drawer. I moved it elsewhere."]
+        ));
+        assert!(!supported_lookup(
+            place,
+            [drawer, "The kiln key is in the lockbox."]
         ));
     }
 
