@@ -359,6 +359,7 @@ export function ActivityControls({
   sourcesChanged?: () => Promise<void>;
 }) {
   const [config, set] = useState<Row | null>(null),
+    [readError, setReadError] = useState(''),
     [site, write] = useState(''),
     [available, showApps] = useState<Record<string, string> | null>(null),
     [err, fail] = useState(''),
@@ -384,11 +385,24 @@ export function ActivityControls({
     return result;
   }
   useEffect(() => {
-    void refresh().catch(e => fail(String(e)));
-    const timer = setInterval(() => {
-      if (!writing.current) void refresh().catch(() => {});
-    }, 3000);
-    return () => clearInterval(timer);
+    let live = true;
+    let timer: number;
+    async function poll() {
+      if (!writing.current) {
+        try {
+          await refresh();
+        } catch (e) {
+          if (live) setReadError(String(e));
+        }
+      }
+      if (live) timer = window.setTimeout(poll, 3000);
+    }
+    void poll();
+    return () => {
+      live = false;
+      ++revision.current;
+      window.clearTimeout(timer);
+    };
   }, []);
   useEffect(() => {
     if (initialForget) ask('hour');
@@ -440,7 +454,7 @@ export function ActivityControls({
     }
   }
   if (!config)
-    return <p role="status">{err || 'Opening access settings…'}</p>;
+    return <p role="status">{readError || 'Opening access settings…'}</p>;
   const sources: string[] = config.sources;
   const displays = config.scope === 'displays';
   const onDemand = config.scope === 'on-demand';

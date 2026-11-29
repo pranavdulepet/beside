@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {fixtureNotebook} from './fixture';
 import type {Row} from '../src/api';
 
-async function openCompanion(page: Page, rpc: (op: string, args: Row) => Promise<unknown>) {
+async function openCompanion(page: Page, rpc: (op: string, args: Row) => Promise<unknown>, path = '/#activity') {
   await page.exposeFunction('companionRpc', rpc);
   await page.addInitScript(() => {
     (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
@@ -17,7 +17,7 @@ async function openCompanion(page: Page, rpc: (op: string, args: Row) => Promise
     };
   });
   await page.setViewportSize({width: 420, height: 430});
-  await page.goto('/#activity');
+  await page.goto(path);
 }
 
 async function closeNotebook(book: Awaited<ReturnType<typeof fixtureNotebook>>) {
@@ -28,6 +28,40 @@ async function closeNotebook(book: Awaited<ReturnType<typeof fixtureNotebook>>) 
 }
 
 const nativeWindow = new Set(['activitySize', 'activityIntent', 'activityAnchor', 'takeSelection']);
+
+test('slow permission reads still reveal the source controls', async ({page}) => {
+  const book = await fixtureNotebook();
+  const pending: Array<() => void> = [];
+  let delaying = false;
+  let settingsOpened = false;
+  try {
+    await book.rpc('mark', {points:[[0.2,0.3],[0.6,0.65]]});
+    await book.rpc('finish');
+    await book.rpc('activityConfigure', {scope:'selected'});
+    await openCompanion(page, async (op, args) => {
+      if (nativeWindow.has(op)) return null;
+      if (op === 'activitySettings') {
+        if (delaying) await new Promise<void>(resolve => pending.push(resolve));
+        else settingsOpened = true;
+      }
+      return book.rpc(op, args);
+    }, '/#settings');
+    await expect.poll(() => settingsOpened).toBe(true);
+    await page.clock.install();
+    delaying = true;
+    await page.getByText('Screen access, notes & folders', {exact:true}).click();
+    await expect.poll(() => pending.length).toBeGreaterThan(0);
+    await page.clock.runFor(6500);
+    expect(pending.length).toBe(1);
+    pending.shift()!();
+    await expect(page.getByRole('checkbox', {name:'Messages', exact:true})).toBeVisible();
+  } finally {
+    delaying = false;
+    for (const finish of pending) finish();
+    await page.close();
+    await closeNotebook(book);
+  }
+});
 
 test('forgetting Notes and Mail removes their quotes from the current chat and keeps the rest after relaunch', async ({page}) => {
   let book = await fixtureNotebook();

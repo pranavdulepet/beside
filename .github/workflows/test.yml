@@ -47,8 +47,17 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1 checks::agent_over_http plan::tests providers::router_contract weights::tests
           (cd src-tauri/confidential && go test ./...)
           cargo build --locked --manifest-path src-tauri/Cargo.toml
-      - name: Package and exercise the app
+      - name: Package the community build
+        run: scripts/release.sh
+      - name: Exercise the app
         run: |
-          scripts/release.sh
           npx playwright install chromium
-          BESIDE_TEST_CHROMIUM=playwright npm run test:ui
+          BESIDE_TEST_CHROMIUM=playwright npm run test:ui -- --reporter=list
+      - name: Show the interface at a failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for snapshot in sorted(Path('test-results').glob('*/error-context.md')):
+              print(snapshot.parent.name, snapshot.read_text()[:8000], sep='\n')
+          PY

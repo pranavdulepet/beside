@@ -15,8 +15,13 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import {constants} from 'node:fs';
-import {fixtureNotebook} from './fixture';
 import {basename, dirname, join} from 'node:path';
+import {fixtureNotebook} from './fixture';
+
+// Hosted Macs run model inference on virtual CPUs. Keep interaction deadlines
+// independent of the time needed for several genuine generations in one flow.
+const modelTurnTimeout = process.env.CI ? 180_000 : 90_000;
+
 // Exercise automatic discovery with a predictable installed model on the test Mac.
 function withTestModel(rpc: (op: string, args?: object) => Promise<any>) {
   return async (op: string, args: object) => {
@@ -283,6 +288,7 @@ test('first reading survives a reloaded window and resumes a scored notebook aft
   page,
   context,
 }) => {
+  test.slow(!!process.env.CI, 'Scores six held-out replies with the installed model.');
   let notebook = await fixtureNotebook();
   const {folder} = notebook;
   try {
@@ -372,7 +378,7 @@ test('first reading survives a reloaded window and resumes a scored notebook aft
     );
     await expect(
       reopened.getByText('Beside hid 6 replies before making its guesses.'),
-    ).toBeVisible({timeout: 90000});
+    ).toBeVisible({timeout: process.env.CI ? 300_000 : 90_000});
     const after = await notebook.rpc('state');
     expect(after.firstReading).toBeNull();
     expect(after.scores).toHaveLength(choices.length);
@@ -1615,6 +1621,7 @@ test('Settings asks for consent and finishes ChatGPT sign-in before switching to
 test('one sheet keeps a conversation, a correction, and a reusable method', async ({
   page,
 }, info) => {
+  test.slow(!!process.env.CI, 'Runs several consecutive local inferences.');
   const {core, rpc, folder} = await fixtureNotebook();
   try {
     await rpc('mark', {
@@ -1648,7 +1655,7 @@ test('one sheet keeps a conversation, a correction, and a reusable method', asyn
       await field.fill(text);
       await page.getByRole('button', {name: 'Ask Beside', exact: true}).click();
       await expect(page.locator('.exchange')).toHaveCount(count, {
-        timeout: 90000,
+        timeout: modelTurnTimeout,
       });
       await expect(field).toHaveValue('');
     }
@@ -1725,6 +1732,7 @@ test('one sheet keeps a conversation, a correction, and a reusable method', asyn
 test('a dinner question chooses its own tools and remembers a change of mind', async ({
   page,
 }, info) => {
+  test.slow(!!process.env.CI, 'Runs several consecutive local inferences.');
   const {core, rpc} = await fixtureNotebook();
   try {
     await rpc('mark', {
@@ -1753,7 +1761,7 @@ test('a dinner question chooses its own tools and remembers a change of mind', a
     async function say(text: string) {
       await field.fill(text);
       await field.press('Enter');
-      await expect(page.locator('.exchange')).toHaveCount(1, {timeout: 90000});
+      await expect(page.locator('.exchange')).toHaveCount(1, {timeout: modelTurnTimeout});
       await expect(field).toHaveValue('');
     }
     async function fresh() {
@@ -2013,6 +2021,7 @@ test('a weekend plan uses live sources and the current preference from another s
 test('read a workshop schedule, follow up from the file, then correct a dated project memory', async ({
   page,
 }, info) => {
+  test.slow(!!process.env.CI, 'Runs several consecutive local inferences.');
   let chunks = 0;
   const {rpc, core} = await fixtureNotebook(false, undefined, undefined, m => {
     chunks++;
@@ -2090,7 +2099,7 @@ test('read a workshop schedule, follow up from the file, then correct a dated pr
     expect((await rpc('state')).chat.turns[1].regenerations).toBe(1);
     await field.fill('I am working on the spring exhibition.');
     await field.press('Enter');
-    await expect(page.locator('.exchange')).toHaveCount(3, {timeout: 90000});
+    await expect(page.locator('.exchange')).toHaveCount(3, {timeout: modelTurnTimeout});
     await page.keyboard.press('Meta+k');
     await page
       .getByText('I am working on the spring exhibition', {exact: true})
@@ -2172,7 +2181,7 @@ test('read a workshop schedule, follow up from the file, then correct a dated pr
 test('ask anywhere remembers a window, credits a source, learns a correction and forgets it', async ({
   browser,
 }, info) => {
-  test.setTimeout(process.env.BESIDE_TEST_INKLING === '1' ? 300000 : 150000);
+  test.setTimeout(process.env.CI ? 450000 : process.env.BESIDE_TEST_INKLING === '1' ? 300000 : 150000);
   const {core, rpc, folder} = await fixtureNotebook();
   const context = await browser.newContext({
     viewport: {width: 640, height: 540},
@@ -2198,9 +2207,13 @@ test('ask anywhere remembers a window, credits a source, learns a correction and
     });
     if (process.env.BESIDE_TEST_INKLING === '1') await rpc('fixtureInkling');
     else await rpc('model', {runtime: 'Ollama', name: 'llama3.2:3b'});
+    await rpc('companionSetup', {step:'ready'});
     await page.goto('/#activity');
     await page.getByRole('button', {name: 'What Beside knows'}).click();
     await page.getByRole('button', {name: 'Sources', exact: true}).click();
+    const scope = page.getByRole('button', {name:'Selected apps & sites'});
+    await expect(scope).toBeVisible({timeout: 45000});
+    await scope.click();
     await page.getByLabel('Messages', {exact: true}).check();
     await page.getByLabel('Website hostname').fill('x.com');
     await page.getByRole('button', {name: 'Allow site'}).click();

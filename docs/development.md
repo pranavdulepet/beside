@@ -62,7 +62,7 @@ To measure a saved-line lookup on a real Mac, compile the native check with `swi
 
 ## Package and distribute
 
-For repeated installs on your own Mac, build the app and run `scripts/install-local.sh`. It signs the bundle with your Apple Development identity and keeps the app at `~/Applications/Beside.app`. When upgrading an older installation, the installer keeps its former executable path available for connected agents. It verifies each update against the installed signature’s designated requirement before replacing the bundle. The first switch from an ad-hoc build can require a fresh macOS grant. Use this same install path and identity for subsequent updates. For distribution to other people, use the release script with a Developer ID Application identity and notarization.
+For repeated installs on your own Mac, build the app and run `scripts/install-local.sh`. It signs the bundle with your Apple Development identity and keeps the app at `~/Applications/Beside.app`. When upgrading an older installation, the installer keeps its former executable path available for connected agents. It verifies each update against the installed signature’s designated requirement before replacing the bundle. The first switch from an ad-hoc build can require a fresh macOS grant. Use this same install path and identity for subsequent updates.
 
 To make and verify the distributable bundle and the website download, run `scripts/release.sh`. The standalone landing page is `website/index.html`. It loads its fonts and paper locally. On disk and on localhost the download uses the adjacent Mac archive. The public page links to the latest release. GitHub Pages deploys the website from `main` through the Pages workflow.
 
@@ -91,6 +91,8 @@ The runner verifies the archive digest, imports 5,183 public documents into a te
 | Beside with EmbeddingGemma 300M | 0.6789 | 0.7569 |
 
 The dense run used the bundled runtime and pinned Q8 weights. It put a supporting document in the first five results on 232 of 300 questions. Its gain over Beside’s text index was small on this corpus.
+
+On the 470 answerable questions in LongMemEval-S, Beside’s text retriever found every supporting conversation in its first five results for 404 questions. SQLite BM25 found them for 400 using the same histories. Questions that needed several conversations were harder. Beside found all the evidence for 88 of those 121 questions. This measures retrieval before embedding and answer generation. The evaluation archive includes the runner, corpus digest and per-question results. [LongMemEval](https://github.com/xiaowu0162/LongMemEval) · [Download the evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip)
 
 For an end-to-end check, pass an installed Inkling GGUF to the following command. It asks the floating assistant about a disposable workshop handover using Notes, Mail, screen history and a mix of sources. It also checks a missing detail and two contradictory notes. Each result includes the actual reply, cited sources and time to first words.
 
