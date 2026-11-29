@@ -18,6 +18,18 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: src-tauri/confidential/go.mod
+          cache-dependency-path: src-tauri/confidential/go.sum
+      - name: Prepare the pinned Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            brew install rustup
+            export PATH="$(brew --prefix rustup)/bin:$PATH"
+            echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+          fi
+          rustup show active-toolchain
       - name: Prepare project dependencies
         run: |
           npm ci --no-audit --no-fund
