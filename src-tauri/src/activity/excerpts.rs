@@ -316,8 +316,16 @@ fn targeted_fact(body: &str, question: &str, budget: usize) -> Option<String> {
             in_scope: date.zip(cutoff).is_none_or(|(stamp, until)| stamp <= until),
         });
     }
-    if !numeric && !lines.iter().any(|line| line.direct && line.overlap >= 2) {
-        return None;
+    if !numeric {
+        // An unrelated update in a long document must not displace a more
+        // specific static answer. Resolve chronology only among equally
+        // relevant statements, including a personal choice named by one term.
+        let best_overlap = lines.iter().map(|line| line.overlap).max()?;
+        let floor = if personal_question(clause) { 1 } else { 2 };
+        lines.retain(|line| line.direct && line.overlap >= best_overlap.max(floor));
+        if lines.is_empty() {
+            return None;
+        }
     }
     // A date orders the records even if a recap is pasted in reverse. For a
     // current question, an explicit correction can supersede an undated tie.
@@ -748,6 +756,23 @@ mod tests {
         assert!(asks_inventory("How many chairs do we have?"));
         assert!(!asks_inventory("How many people own chairs?"));
         assert!(!asks_inventory("Where did I buy my binoculars?"));
+    }
+
+    #[test]
+    fn incidental_catalog_updates_preserve_a_more_specific_static_answer() {
+        let body = format!("{}\nHearth House sells linen mesh, kraft paper and bookbinding paste online.\n{}\nThe shop directory was updated. Binder workshops now offer online classes in bookbinding.", "Bookmarks. ".repeat(160), "Desk details. ".repeat(100));
+        let q = "Which online shop sells linen mesh, kraft paper and bookbinding paste?";
+        for size in [320, 360, 950] {
+            assert!(
+                model_passage(&body, q, size).contains("Hearth House"),
+                "{size}"
+            );
+        }
+        let body = format!(
+            "I picked the honey glaze. {} \nI now use the cobalt glaze.",
+            "Studio supplies. ".repeat(80)
+        );
+        assert!(model_passage(&body, "What glaze did I choose?", 28).contains("cobalt"));
     }
 
     #[test]
