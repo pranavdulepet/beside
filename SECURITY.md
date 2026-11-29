@@ -12,6 +12,8 @@ A person or process with access to the files in your account can read the Markdo
 
 **Connected agents.** The MCP relay uses a local Unix socket or an authenticated loopback HTTP endpoint. Requests have size limits and each agent has a revocable credential and a permitted set of profile sections. The notebook records reads of content. After a client receives context, its own settings govern further sharing.
 
+**Saved providers in 1.4.21.** Saving a supported cloud API key also enables it for notebook reflection. While idle, the notebook can send a filtered example of a situation and the person’s reply using this permission. Switching the floating assistant to **On-device** controls its own answers. For local-only model inference throughout the app, select a local model and disconnect cloud providers. The notebook also supports sharing an attachment for a single reply with explicit approval. [Provider implementation](src-tauri/src/providers.rs) · [Choosing what to share](docs/guide.md#models-web-search-and-cloud-sharing)
+
 ## Release review
 
 The 1.4.20 maintainer review covered notebook and export permissions, source deletion, cloud and search requests, model downloads, the local agent endpoint, webview policy and Mac packaging. On November 28, 2026, npm audit returned zero dependency findings. RustSec returned zero entries in its vulnerability category and six warnings. Chrono, which ships on Mac, had a maintenance warning. The other five warnings concerned packages outside the Apple silicon build, including a GLib unsoundness advisory. Gitleaks found no recognized credentials in the public source tree. [GLib advisory](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)

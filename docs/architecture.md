@@ -35,6 +35,8 @@ The packaged app includes a pinned arm64 Metal build of llama.cpp. Its server bi
 
 In cloud mode the person chooses a provider. Supported automatic settings select a tier within that provider. A request that needs local-only evidence can use the local model. Certain transient network failures can also fall back locally. A provider sign-in error or a missing local model has its own error path. [Model routing](../src-tauri/src/brain.rs) · [Provider settings](../src/BrainPicker.tsx)
 
+In 1.4.21 the floating assistant’s cloud consent and the notebook’s provider settings are separate. Saving a supported API key sets the provider’s `enabled` flag. Idle notebook reflection can then send filtered situation-and-reply examples to that provider, including while the floating assistant uses a local model. A ChatGPT plan selected for the notebook also has its own route. Disconnecting a provider removes its notebook access. [Key setup](../src/BrainPicker.tsx) · [Notebook reflection](../src-tauri/src/engine.rs) · [Provider permissions](../src-tauri/src/providers.rs)
+
 ## Storage, forgetting and sharing
 
 | Location in a new notebook | Contents and access |

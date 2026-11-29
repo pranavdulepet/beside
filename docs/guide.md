@@ -40,13 +40,13 @@ When you remove a Notes or Mail import, Beside removes its passages and cleans u
 
 ## Models, web search, and cloud sharing
 
-Choosing **On-device** keeps model inference on your Mac. Public lookups and model downloads use the network independently of that choice.
+**On-device** selects the model for the floating assistant. The notebook has separate provider settings. In 1.4.21, saving a supported cloud API key also enables that provider for idle notebook learning. It can receive filtered examples from eligible conversations even if the floating assistant is set to On-device. To keep model inference local throughout Beside, use a local model and **Disconnect** saved cloud providers in Settings. Public lookups and model downloads use the network separately.
 
 - **Public search.** A current public question can send its search terms to Exa or a fallback (Brave if configured, then DuckDuckGo). Exa can also receive a public result URL to fetch the page. Private-looking queries are filtered. The search service sees the terms it receives.
 - **Destination weather.** With forecasts enabled, a supported baggage question can send the arrival airport’s rounded coordinates to Open-Meteo. Beside picks the travel date locally. Your packing list stays on your Mac.
 - **Cloud answers.** When you enable a provider for the floating assistant, it can receive the question you type, eligible profile memories and permitted screen content. An image-capable provider can receive a screen image when a visual question uses one. Imported Notes and Mail, Messages drafts, the open-window list and files from your folders are local-only sources. An allowed screen or a question you type can itself contain personal information.
 - **Mask identifying text.** For cloud-assisted replies, this option keeps images local, substitutes temporary aliases for recognized names, email addresses, phone numbers and home paths, and redacts recognized secrets. A provider still receives the surrounding text, which can identify a person or project.
-- **Other connections.** Tinfoil processes text remotely after Beside verifies its confidential router. Notebook provider options can separately authorize typed questions, eligible background work or image generation. Downloading a recommended model contacts its publisher. Official builds can check the signed model list weekly while idle.
+- **Other connections.** Tinfoil processes text remotely after Beside verifies its confidential router. In a notebook chat, you can explicitly share attached file excerpts and image previews for one reply. A configured image-generation provider can receive the prompt you approve. Downloading a recommended model contacts its publisher. Official builds can check the signed model list weekly while idle.
 
 ## Teaching preferences and sharing with other tools
 
