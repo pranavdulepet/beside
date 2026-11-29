@@ -4,6 +4,7 @@ pub(crate) mod baggage;
 mod packing;
 mod trip_weather;
 mod connections;
+mod answer_evidence;
 mod excerpts;
 pub(crate) use excerpts::{sentences as source_sentences, window as source_window};
 pub(crate) use excerpts::{asks_inventory, excerpt, inventory, model_passage, quantity_question};
@@ -827,6 +828,30 @@ pub(crate) fn search_excluding(
     excluded_title: &str, excluded_suffix: &str, time_reference: &str,
     (notes, mail): (bool, bool),
 ) -> Res<Vec<Value>> {
+    let mut ranked = ranked_passages(s, question, prior, excluded_title, excluded_suffix, time_reference, (notes, mail))?;
+    ranked.truncate(6);
+    Ok(ranked)
+}
+
+pub(crate) fn search_for_answer(
+    s: &Store, query: &str, question: &str, prior: &[String], limit: usize,
+) -> Res<Vec<Value>> {
+    let mut ranked = ranked_passages(s, query, prior, "", "", query, (false, false))?;
+    if let Some((index, excerpt)) = answer_evidence::better_passage(&ranked, question, limit) {
+        let mut strong = ranked.remove(index);
+        // Retain the selected text when the model builds its prompt.
+        strong["body"] = json!(excerpt);
+        ranked.insert(0, strong);
+    }
+    ranked.truncate(limit);
+    Ok(ranked)
+}
+
+fn ranked_passages(
+    s: &Store, question: &str, prior: &[String],
+    excluded_title: &str, excluded_suffix: &str, time_reference: &str,
+    (notes, mail): (bool, bool),
+) -> Res<Vec<Value>> {
     let question = excerpts::lookup_question(question);
     let tokens = conversation::words(question);
     let today = Local::now().date_naive();
@@ -948,7 +973,6 @@ pub(crate) fn search_excluding(
             }
         }
     }
-    ranked.truncate(6);
     Ok(ranked)
 }
 pub fn recall_request(s: &Store, question: &str) -> Res<bool> {
@@ -987,10 +1011,13 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
         .filter(|value| !question_values.contains(value)).collect();
     let lower = answer.to_lowercase();
     let numbers: std::collections::HashSet<_> = NUMBER.find_iter(answer).map(|m| m.as_str()).collect();
+    let brief = answer_evidence::BriefAnswer::new(question, short);
     hits.iter().filter_map(|hit| {
         let title = hit["title"].as_str().unwrap_or("").trim();
         let named = title.len() >= 4 && lower.contains(&title.to_lowercase());
-        let (_, line) = hit["body"].as_str()?.lines().map(str::trim).filter(|l| !l.is_empty())
+        let body = hit["body"].as_str()?;
+        let line = brief.as_ref().and_then(|proof| proof.line(question, title, body)).or_else(|| {
+            body.lines().map(str::trim).filter(|l| !l.is_empty())
             .filter_map(|line| {
                 let evidence = conversation::words(line);
                 let overlap = words.intersection(&evidence).count();
@@ -1006,7 +1033,8 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
                 let lead_value = !lead_values.is_empty() && VALUE.find_iter(line).any(|m| lead_values.contains(m.as_str()));
                 (exact_value || (numeric_reply.is_none() && (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))))
                     .then_some(((lead_value, lead_details.intersection(&evidence).count(), quoted, numeric, overlap), line))
-            }).max_by_key(|(score, _)| *score)?;
+            }).max_by_key(|(score, _)| *score).map(|(_, line)| line)
+        })?;
         Some(json!({"id":hit["id"],"title":hit["title"],"label":hit["label"],"stamp":hit["stamp"],"quote":line}))
     }).collect()
 }
@@ -2039,7 +2067,7 @@ fn respond(
         latest_screen(s, a, until)?.into_iter().collect()
     } else {
         phase("memory");
-        search(s, &query, &previous)?
+        search_for_answer(s, &query, question, &previous, 6)?
     };
     // If the user refers to what they are looking at ("this", "here", "explain", "error", "next step")
     // and keyword search missed because they used pronouns, attach the live anchored/recent screen.
@@ -3623,7 +3651,7 @@ fn guide_answer(
     let mut hits = if !described.is_empty() {
         described
     } else if !public_only && approved.is_none() && !drafting {
-        search(s, &query, &[])?
+        search_for_answer(s, &query, q, &[], 6)?
     } else {
         Vec::new()
     };

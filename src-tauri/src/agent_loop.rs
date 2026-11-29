@@ -314,7 +314,11 @@ fn execute_one(
                     None,
                 );
             }
-            let mut hits = activity::search_for_agent(s, query).unwrap_or_default();
+            let mut hits = if for_cloud {
+                activity::search_for_agent(s, query)
+            } else {
+                activity::search_for_answer(s, query, question, &[], 4)
+            }.unwrap_or_default();
             if for_cloud {
                 brain::cloud_passages(&activity::config(s).unwrap_or_default(), &mut hits);
             }

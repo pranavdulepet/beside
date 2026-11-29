@@ -59,7 +59,7 @@ pub(super) fn reference_time(question: &str) -> Option<&str> {
     Some(CLOCK.captures(question)?.get(1)?.as_str())
 }
 
-fn topics(text: &str) -> HashSet<String> {
+pub(super) fn topics(text: &str) -> HashSet<String> {
     let mut topics = words(text);
     for word in [
         "many",
@@ -178,7 +178,7 @@ pub(crate) fn sentences(line: &str) -> impl Iterator<Item = &str> {
         .filter(|sentence| !sentence.is_empty())
 }
 
-fn question_clause(question: &str) -> &str {
+pub(super) fn question_clause(question: &str) -> &str {
     let question = lookup_question(question);
     sentences(question)
         .filter(|part| part.ends_with('?'))
@@ -197,7 +197,7 @@ fn personal_question(question: &str) -> bool {
         })
 }
 
-fn fact_lines<'a>(
+pub(super) fn fact_lines<'a>(
     body: &'a str,
     question: &str,
 ) -> impl Iterator<Item = (&'a str, Option<&'a str>)> {
