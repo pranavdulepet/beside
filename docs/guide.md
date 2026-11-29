@@ -23,7 +23,7 @@ If your copy has no update notice, you can use the same download link. macOS may
 - **Read aloud:** Click **Speak** under a reply to hear it with a Mac voice.
 - **Quiet suggestions:** When screen memory and suggestions are on, a small dot appears in the menu bar during a pause in typing if Beside spots a matching note, error, reply draft, or upcoming meeting. Dismissing a suggestion hides repeats for seven days.
 
-On a 48 GB M4 Pro, Inkling finished a cited answer from one saved note in 11.2 seconds in the 1.4.23 check. Longer conversation histories took 17.7 seconds at the median. [Local timings, answer quality and examples of misses](performance.md)
+In our test on a 48 GB M4 Pro, local Inkling answered from one saved note in 3.9 seconds. Across 14 questions about longer histories, the median was 14.9 seconds. [Local timings, answer quality and examples of misses](performance.md)
 
 ## Choosing what Beside remembers
 

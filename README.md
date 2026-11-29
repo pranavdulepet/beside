@@ -20,7 +20,7 @@ Beside is a personal assistant for your Mac. Press **⌥⇧Space** where you’r
 4. **Choose what Beside can see.** Turn on screen memory to remember work between visits, pick **Only when I ask** for a one-time look, or keep screen access off.
 5. **Ask beside your work.** Point at what you’re looking at. Tap **⌥⇧Space** to type, hold it to speak, and press **Esc** to go back.
 
-**What to expect.** Local Inkling found a detail in one saved note in 11.2 seconds on a 48 GB M4 Pro. On 12 questions whose answers were in the saved history, it got eight right with the notebook and none with an empty notebook. [Performance and comparisons](docs/performance.md)
+**What to expect.** Local Inkling found a detail in one saved note in 3.9 seconds on a 48 GB M4 Pro. On 12 questions whose answers were in the saved history, it got ten right with the notebook and none with an empty notebook. [Performance and comparisons](docs/performance.md)
 
 ## See it in use
 

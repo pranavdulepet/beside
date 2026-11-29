@@ -47,6 +47,7 @@ cd src-tauri
 cargo test --locked checks::agent_over_http -- --ignored
 cargo test --locked providers::router_contract -- --ignored
 cargo test --locked plan::tests -- --ignored
+cargo test --locked point::forget_tests -- --ignored
 cargo test --locked keyless_public_search -- --ignored
 cargo test --locked verify_real_attestation -- --ignored
 ```
@@ -91,4 +92,4 @@ To time the floating assistant’s backend from question submission through the 
 python3 scripts/eval-companion.py --model /path/to/Inkling.gguf
 ```
 
-The evaluation includes the answers, individual grades and commands for replaying each comparison. [Performance report](performance.md) · [Answers and timings](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-answer-evaluation.zip) · [Comparison data and runners](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-evaluation-comparisons.zip)
+The evaluation includes the answers, individual grades and commands for replaying each comparison. [Performance report](performance.md) · [Answers and timings](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.24/Beside-answer-evaluation.zip) · [Comparison data and runners](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.24/Beside-evaluation-comparisons.zip)
