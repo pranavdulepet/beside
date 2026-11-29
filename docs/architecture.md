@@ -61,7 +61,7 @@ Because `vec0` stores fixed 192-dimensional vectors across both encoders, 768-di
 
 ### Pointer-based compaction for long chats
 
-In floating chats that go past 8 turns ([floating_chats/task_context.rs](../src-tauri/src/floating_chats/task_context.rs)), the 8 most recent turns stay verbatim in context and older turns are compacted into at most 16 pointers. Each pointer stores a turn ID, a line index, and the SHA-256 hash of that line.
+Floating chats carry the eight most recent user messages and compact older turns into at most 16 pointers. Each pointer stores a turn ID, a line index, and the SHA-256 hash of that line. When a follow-up uses an earlier source-backed reply, it inherits that reply’s source IDs. On a new subject, Beside withholds unrelated source-backed replies from model history. Forgetting the source also cleans up rewrites of the original answer. [Working context](../src-tauri/src/floating_chats/task_context.rs) · [Follow-up history](../src-tauri/src/floating_chats/history.rs)
 
 During idle compaction, the model is restricted by JSON schema to output only integer line indices (`retain: integer[]`). It cannot rewrite or paraphrase earlier messages. When a later turn loads working context, Beside looks up each line in the original encrypted turn and checks the SHA-256 hash before including it. If the user explicitly updates a value or constraint ("actually, X is now Y"), earlier pointers for that subject are retired.
 

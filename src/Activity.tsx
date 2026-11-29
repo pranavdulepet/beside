@@ -1317,6 +1317,7 @@ function compactTurnsForStorage(turns: Row[]): Row[] {
     answer: t.answer,
     sources: t.sources || [],
     sourceInputs: t.sourceInputs,
+    historyTracked: t.historyTracked,
     files: t.files || [],
     notes: t.notes || [],
     provider: t.provider,
@@ -2087,6 +2088,7 @@ export function ActivitySheet({
         previewEpoch: passage?.epoch,
         turn,
         chatId: requestChat,
+        transient: !!close,
         previousTurn: prior?.id,
         previousWorkKind: prior?.workKind,
         sources: prior?.sources.map((e: Row) => e.id) || [],
@@ -2100,7 +2102,12 @@ export function ActivitySheet({
         allowGeneral: true,
         history: (fresh ? [] : turns.filter(t => !t.proposedQuery))
           .slice(-8)
-          .map(t => ({question: t.question, answer: t.answer, sharedWith: t.brain?.mode === "cloud" ? t.brain.provider : undefined})),
+          .map(t => ({
+            id: t.id, question: t.question, answer: t.answer,
+            sharedWith: t.brain?.mode === "cloud" ? t.brain.provider : undefined,
+            sources: close ? t.sources?.map((s: Row) => s.id) : undefined,
+            sourceInputs: close ? t.sourceInputs : undefined,
+          })),
         epoch: prior?.epoch,
         anchor: anchorId,
       });

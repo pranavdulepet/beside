@@ -6,6 +6,7 @@ pub(crate) mod import_quotes;
 pub mod task_context;
 
 const KIND: &str = "floatingChat";
+pub(crate) mod history;
 
 /// Read the most recent version of a task from the same local conversation.
 /// An old window, a cleared notebook, or a different thread cannot supply it.

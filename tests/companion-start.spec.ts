@@ -141,6 +141,42 @@ test('forgetting Notes and Mail removes their quotes from the current chat and k
   } finally { await closeNotebook(book); }
 });
 
+test('forgetting an imported answer also forgets Inkling’s rewording and keeps a new subject', async ({page}) => {
+  test.skip(process.env.BESIDE_TEST_INKLING !== '1', 'Uses the installed local Inkling model.');
+  test.setTimeout(240_000);
+  const book = await fixtureNotebook();
+  try {
+    await book.rpc('companionSetup', {step:'ready'});
+    await book.rpc('fixtureInkling');
+    await writeFile(join(book.folder,'apple-notes.json'), JSON.stringify([
+      ['dispatch','Courier instruction','Collect the enamel picture frames from the loading bay at 14:20.'],
+    ]));
+    await book.rpc('refreshAppleNotes');
+    await openCompanion(page, (op,args) => nativeWindow.has(op) ? Promise.resolve(null) : book.rpc(op,args));
+    async function ask(label: string, question: string, index: number, expected: RegExp) {
+      const field = page.getByRole('textbox', {name:label});
+      await field.fill(question);
+      await field.press('Enter');
+      await expect(page.locator('.activity-turn .reply').nth(index)).toContainText(expected, {timeout:90_000});
+    }
+    await ask('Your question', 'When should I collect the enamel frames? Give only the 24-hour time.', 0, /14:20/);
+    await ask('Follow up', 'Spell that out in words, please.', 1, /fourteen|twenty|two twenty/i);
+    await ask('Follow up', 'New subject. Compute nine plus seven. Give only the number.', 2, /16|sixteen/i);
+    await page.getByRole('button', {name:'What Beside knows'}).click();
+    const nav = page.getByRole('navigation', {name:'Beside menu'});
+    await nav.getByRole('button', {name:'Sources'}).click();
+    await page.getByText('Notes, Mail & folders', {exact:true}).click();
+    await page.getByRole('button', {name:'Remove imported notes'}).click();
+    await nav.getByRole('button', {name:'Ask Beside'}).click();
+    const replies = page.locator('.activity-turn .reply');
+    await expect(replies.nth(0)).toHaveText('Source passage removed.');
+    await expect(replies.nth(1)).toHaveText('Source passage removed.');
+    await expect(replies.nth(2)).toContainText(/16|sixteen/i);
+    const [chat] = await book.rpc('floatingChats');
+    expect(chat.turns.map((turn: Row) => turn.answer)).toEqual(await replies.allTextContents());
+  } finally { await closeNotebook(book); }
+});
+
 test('forgetting a screen from its visible receipt keeps the other answer open', async ({page}) => {
   page.setDefaultTimeout(10000);
   const book = await fixtureNotebook();

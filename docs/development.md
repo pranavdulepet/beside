@@ -99,6 +99,8 @@ On the 470 answerable questions in LongMemEval-S, Beside’s text retriever foun
 
 For an end-to-end check, pass an installed Inkling GGUF to the following command. It asks the floating assistant about a disposable workshop handover using Notes, Mail, screen history and a mix of sources. It also checks a missing detail and two contradictory notes. Each result includes the actual reply, cited sources and time to first words.
 
+The [release evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip) also includes Inkling’s full replies to independently selected LongMemEval questions, manual grades against the authors’ answers, and ten cases where a proactive suggestion should appear or stay quiet.
+
 ```sh
 python3 scripts/eval-companion.py --model /path/to/Inkling.gguf
 ```

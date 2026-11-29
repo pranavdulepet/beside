@@ -963,12 +963,16 @@ pub fn recall_request(s: &Store, question: &str) -> Res<bool> {
     });
     Ok(matching || explicit && (!hits.is_empty() || latest_screen(s,&Value::Null,Utc::now().timestamp())?.is_some()))
 }
-// Start at a matching passage when the relevant words occur below the first screenful.
 // Attach only checkable evidence to a reply. A near neighbour used during
 // retrieval is not necessarily a source for anything in the final answer.
 fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
     static NUMBER: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\b[0-9]+\b").unwrap());
+    static VALUE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\b[0-9]+(?:[:./,-][0-9]+)*\b").unwrap());
+    let short = answer.trim().trim_end_matches(['.', '!', '?']);
+    let numeric_reply = VALUE.find(short).filter(|m| m.as_str() == short)
+        .filter(|m| !VALUE.find_iter(question).any(|q| q.as_str() == m.as_str()));
     let words = conversation::words(answer);
     let prompt = conversation::words(question);
     let lower = answer.to_lowercase();
@@ -983,11 +987,29 @@ fn receipts(hits: &[Value], question: &str, answer: &str) -> Vec<Value> {
                 let detail = words.intersection(&evidence).any(|word| !prompt.contains(word));
                 let numeric = NUMBER.find_iter(line).any(|m| numbers.contains(m.as_str()));
                 let quoted = line.len() >= 8 && lower.contains(&line.to_lowercase());
-                (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))
+                // "14:20" may share no words with the passage. Require the whole
+                // value and two topic words on the same line before attaching it.
+                let exact_value = numeric_reply.is_some_and(|v| {
+                    VALUE.find_iter(line).any(|m| m.as_str() == v.as_str())
+                        && evidence.intersection(&prompt).filter(|w| w.chars().any(char::is_alphabetic)).take(2).count() == 2
+                });
+                (exact_value || (numeric_reply.is_none() && (quoted || (named && (overlap > 0 || numeric)) || (overlap >= 2 && (detail || numeric)))))
                     .then_some(((quoted, numeric, overlap), line))
             }).max_by_key(|(score, _)| *score)?;
         Some(json!({"id":hit["id"],"title":hit["title"],"label":hit["label"],"stamp":hit["stamp"],"quote":line}))
     }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn a_number_only_reply_can_show_its_line_without_matching_part_of_a_different_time() {
+    let question = "When do I collect the enamel frames?";
+    let evidence = |body| json!({"id":"source","title":"Dispatch","body":body});
+    let rows = [evidence("Collect the enamel frames at 14:20."), evidence("Collect the enamel frames at 14:25."),
+                evidence("Pick up the blue chairs at 14:20.")];
+    let sources = receipts(&rows, question, "14:20");
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0]["quote"], rows[0]["body"]);
 }
 
 // Keep IDs for forgetting an uncited paraphrase without displaying an
@@ -1630,6 +1652,22 @@ fn answer_selection(
 }
 
 pub fn ask_with_phases(
+    s: &Store,
+    a: &Value,
+    sink: &mut dyn FnMut(&str),
+    phase: &mut dyn FnMut(&str),
+) -> Res<Value> {
+    if a["chatId"].is_string() && a["history"].as_array().is_some_and(|rows| !rows.is_empty()) {
+        let mut request = a.clone();
+        let inputs = crate::floating_chats::history::prepare(s, &mut request)?;
+        let mut answer = respond(s, &request, sink, phase)?;
+        inputs.record(&mut answer);
+        return Ok(answer);
+    }
+    respond(s, a, sink, phase)
+}
+
+fn respond(
     s: &Store,
     a: &Value,
     sink: &mut dyn FnMut(&str),

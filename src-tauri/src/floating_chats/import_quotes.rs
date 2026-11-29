@@ -57,7 +57,6 @@ fn clean_turn(
     turn: &mut Value,
     snapshot: Option<Snapshot<'_>>,
 ) -> Res<(HashSet<String>, bool)> {
-    bind_legacy(db, turn)?;
     let mut lost = HashSet::new();
     let mut import_changed = false;
     let Some(sources) = turn["sources"].as_array() else {
@@ -349,6 +348,8 @@ fn reconcile_sources(
     let Some(turns) = chat["turns"].as_array_mut() else {
         return Ok(());
     };
+    for turn in turns.iter_mut() { bind_legacy(db, turn)?; }
+    super::history::bind_legacy(turns);
     let mut earlier: HashSet<String> = HashSet::new();
     for turn in turns {
         // Uncited model inputs use the same deletion policy as visible receipts.
