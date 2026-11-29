@@ -336,11 +336,6 @@
       .cinema[open] { display: grid; align-items: center; }
       .cinema::backdrop { background: #142120; }
       .cinema .film canvas { max-height: calc(100dvh - 52px); object-fit: contain; }
-      .requirements { max-width: 33rem; margin: 12px auto 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
-      .requirements a, .walkthrough-text summary { color: inherit; }
-      .walkthrough-text { max-width: 34rem; margin: 8px auto 0; font-size: 14px; }
-      .walkthrough-text summary { cursor: pointer; }
-      .walkthrough-text p { text-align: left; }
       figcaption { margin: 18px auto 0; max-width: 38rem; font-size: 14.8px; line-height: 1.56; color: var(--muted); text-wrap: balance; }
       .highlights {
         width: min(860px, calc(100vw - 40px));
@@ -514,12 +509,11 @@
     <main>
       <span class="signature" aria-hidden="true"></span>
       <h1>Beside</h1>
-      <p class="tagline">Check what you’re working on against what you’ve saved. Ask from any app and open the line behind the answer.</p>
+      <p class="tagline">An assistant for any app on your Mac. It helps when you ask, steps in when useful, and builds personal context over time that you can take anywhere.</p>
       <a class="cta" href="https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip" download>
         <svg class="lucide lucide-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
         <span>Download for Mac</span>
       </a>
-      <p class="requirements">Apple silicon · macOS 14+ · <a href="https://github.com/pranavdulepet/beside#try-beside">Setup</a> · <a href="https://github.com/pranavdulepet/beside/blob/main/docs/performance.md">Performance</a><br>Recommended local models need at least 8 GB of memory and a 2.8–11.7 GB download. You can also connect a cloud model.</p>
       <section id="demo" aria-label="Beside on a Mac">
         <div class="picker" role="tablist" aria-label="Choose a walkthrough">
           <button id="tab-writing" role="tab" aria-controls="demo-panel" aria-selected="true" data-take="11" data-caption="Check a line in TextEdit against two saved notes, read both passages, and update the sentence.">Writing</button>
@@ -556,7 +550,6 @@
           <noscript><p>Open a recording in your media player.</p><p>
             <a href="media/writing.mp4">Writing</a> · <a href="media/baggage.mp4">Flight</a> · <a href="media/guidance.mp4">Guidance</a> · <a href="media/agents.mp4">Agents</a>
           </p></noscript>
-          <details class="walkthrough-text"><summary>Read the walkthrough</summary><p id="walkthrough-text">In TextEdit, select the claim about Pataliputra’s walls. Ask Beside to check it against the research notes. Open the two cited passages, then edit the sentence in the essay.</p></details>
         </figure>
       </section>
       <section class="highlights" aria-label="What Beside does">
@@ -590,7 +583,7 @@
         </article>
       </section>
       <footer>
-        <p>Apple silicon · macOS 14 or later · Runs on your Mac</p>
+        <p>Apple silicon · macOS 14+ · 8 GB+ local (2.8–11.7 GB) or cloud</p>
         <p class="colophon">Made by <a href="https://pranavdulepet.github.io/">Pranav Dulepet</a> · Updated <time id="updated" datetime="2026-11">November 2026</time>.</p>
       </footer>
     </main>
@@ -612,14 +605,6 @@
       function preparePlayer(tab, file) {
         const hadPlayer = !!closePlayer;
         closePlayer?.();
-        const descriptions = {
-          writing: 'In TextEdit, select the claim about Pataliputra’s walls. Ask Beside to check it against the research notes. Open the two cited passages, then edit the sentence in the essay.',
-          baggage: 'At the baggage selector, ask whether to pay for an extra bag. Beside finds the packing list, compares it with the allowance and shows the dated weather source. The traveler can make the choice at checkout.',
-          guidance: 'In System Settings, ask where to reduce window animations. Follow the pointers through Accessibility and Motion, then change the setting yourself.',
-          agents: 'In a connected ChatGPT Work mode session, plan a Lisbon trip using the writing and travel preferences you shared. Open the notebook to inspect the agent’s read receipt.'
-        };
-        document.querySelector('#walkthrough-text').textContent = descriptions[file];
-        document.querySelector('.walkthrough-text').open = false;
         const base = 'media/' + file;
         const media = extension => base + '.' + extension + '?take=' + tab.dataset.take;
         panel.style.setProperty('--film-ratio', tab.dataset.ratio || '16 / 10');

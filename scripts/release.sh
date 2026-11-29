@@ -8,7 +8,6 @@ archive=$(mktemp website/.beside-package-XXXXXXXX)
 trap 'rm -rf "$stage"; test ! -f "$archive" || unlink "$archive"' EXIT
 app="$stage/Beside.app"
 /usr/bin/ditto --norsrc --noextattr "$built" "$app"
-ln -sfn beside "$app/Contents/MacOS/sumi"
 resources="$app/Contents/Resources"
 mkdir -p "$resources/licenses"
 cp LICENSE "$resources/licenses/Beside.txt"
