@@ -2,7 +2,7 @@
 
 In Beside 1.4.20, Inkling found a detail in a saved note and finished a cited answer in **5.2 seconds**. Questions over a long conversation history took **35.6 seconds** to finish at the median. Both measurements used an Apple M4 Pro with 48 GB of unified memory, macOS 26.5.2 and the 11.7 GB Inkling 2 Mini model.
 
-Version 1.4.21 changed interface animations and interaction handling. It uses the same retrieval and inference code. The timings below come from the 1.4.20 evaluation. [Changes between releases](https://github.com/pranavdulepet/beside/compare/mac-1.4.20...mac-1.4.21)
+These timings and accuracy scores were measured on 1.4.20. The 1.4.23 privacy and notebook compatibility patch has its own regression tests. [Release evaluation](https://github.com/pranavdulepet/beside/releases/tag/mac-1.4.20) · [Changes through 1.4.23](https://github.com/pranavdulepet/beside/compare/mac-1.4.20...mac-1.4.23)
 
 ## How long does an answer take?
 

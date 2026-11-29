@@ -127,30 +127,11 @@ fn reflect(s: &Store, m: &Value, train: &[Value], retain: bool) -> Res<Option<Va
     let proposal = if let Some(v) = repeated {
         v
     } else {
-        let external = match if plan::selected(m) {
-            Ok(None)
-        } else {
-            crate::providers::reflect(s, REFLECT, &batch)
-        } {
-            Ok(v) => v,
-            Err(e) => {
-                s.set("backgroundIssue", &json!(e))?;
-                None
-            }
-        };
         let schema = json!({"type":"object","properties":{"text":{"type":"string"},"section":{"type":"string","enum":["writing","deciding","words"]},"evidence":{"type":"array","items":{"type":"string","enum":batch.iter().map(|v|&v["id"]).collect::<Vec<_>>()}}},"required":["text","section","evidence"],"additionalProperties":false});
-        let answer = match external {
-            Some(v) => v,
-            None => plan::think(
-                s,
-                m,
-                "reflection",
-                REFLECT,
-                &json!(batch),
-                if plan::selected(m) { 600 } else { 250 },
-                Some(&schema),
-            )?,
-        };
+        let answer = plan::think(
+            s, m, "reflection", REFLECT, &json!(batch),
+            if plan::selected(m) { 600 } else { 250 }, Some(&schema),
+        )?;
         parsed(&answer)?
     };
     let Some(t) = proposal["text"].as_str() else {
@@ -311,15 +292,10 @@ fn reading(s: &Store, idle_only: bool) -> Res<Value> {
         }
     }
     let primary = s.get("model")?;
-    let m = if idle_only && plan::selected(&primary) {
-        crate::conversation::local_model(s).unwrap_or_else(|| primary.clone())
+    let m = if idle_only {
+        crate::conversation::learning_model(s, &primary).unwrap_or(Value::Null)
     } else {
-        primary.clone()
-    };
-    let cloud = if idle_only && !plan::selected(&primary) {
-        crate::providers::backtest_provider(s)?
-    } else {
-        None
+        primary
     };
     if idle_only && !m.is_null() {
         match score_incoming(s, &m) {
@@ -335,11 +311,12 @@ fn reading(s: &Store, idle_only: bool) -> Res<Value> {
     }
     let train = sources::moments(s, "train", 1000)?;
     let test = sources::blind_cases(s, if idle_only { 200 } else { 12 })?;
+    pending |= idle_only && m.is_null() && (!train.is_empty() || !test.is_empty());
     let mut examples = vec![];
     let mut warm = 0;
     let mut cold = 0;
     let mut count = 0;
-    if !m.is_null() || cloud.is_some() {
+    if !m.is_null() {
         let versions = s.list("version")?;
         let tuning = s.list("tune")?;
         // Reconstruct earlier conversations only for unseen cases that predate the user's Scroll.
@@ -418,57 +395,13 @@ fn reading(s: &Store, idle_only: bool) -> Res<Value> {
                             .into_iter()
                             .take(limit)
                             .collect();
-                            let permitted = cloud.as_ref().filter(|_| {
-                                plan::cloud_usable(v) && rules.iter().all(plan::cloud_usable)
-                            });
-                            let remote = (|| -> Res<Option<(String, String, Value)>> {
-                                let Some(p) = permitted else {
-                                    return Ok(None);
-                                };
-                                let Some(a) = crate::providers::blind_job(
-                                    s,
-                                    p,
-                                    "blind prediction",
-                                    prompt,
-                                    &[("situation", q)],
-                                    &[],
-                                )?
-                                else {
-                                    return Ok(None);
-                                };
-                                let b = if rules.is_empty() {
-                                    a.clone()
-                                } else {
-                                    let Some(b) = crate::providers::blind_job(
-                                        s,
-                                        p,
-                                        "blind prediction",
-                                        prompt,
-                                        &[("situation", q)],
-                                        &rules,
-                                    )?
-                                    else {
-                                        return Ok(None);
-                                    };
-                                    b
-                                };
-                                Ok(Some((a, b, p["model"].clone())))
-                            })();
-                            let (cold, warm, model) = match remote {
-                                Ok(Some(result)) => result,
-                                outcome => {
-                                    if let Err(e) = outcome {
-                                        s.set("backgroundIssue", &json!(e))?;
-                                    }
-                                    let cold = predict_ranked(s, &m, q, &[], prompt)?;
-                                    let warm = if rules.is_empty() {
-                                        cold.clone()
-                                    } else {
-                                        predict_ranked(s, &m, q, &rules, prompt)?
-                                    };
-                                    (cold, warm, m["name"].clone())
-                                }
+                            let cold = predict_ranked(s, &m, q, &[], prompt)?;
+                            let warm = if rules.is_empty() {
+                                cold.clone()
+                            } else {
+                                predict_ranked(s, &m, q, &rules, prompt)?
                             };
+                            let model = &m["name"];
                             let item = json!({"id":key,"date":now(),"observedAt":v["date"],"style":style,"ruleLimit":limit,"version":version.map(|v|&v["id"]),"source":v["source"],"sources":rules.iter().flat_map(|r|r["sources"].as_array().into_iter().flatten()).collect::<Vec<_>>(),"model":model,"cold":cold,"warm":warm,"rules":rules.iter().map(|r|r["id"].clone()).collect::<Vec<_>>()});
                             s.put("blind", &item)?;
                             item
@@ -482,62 +415,9 @@ fn reading(s: &Store, idle_only: bool) -> Res<Value> {
                     if plan::selected(&m) && local_only {
                         return Err("This reply can only be graded on your Mac.".into());
                     }
-                    let external = if local_only || plan::selected(&m) {
-                        None
-                    } else {
-                        match crate::providers::jev_grades(s, q, a, b, actual) {
-                            Ok(grades) => grades,
-                            Err(e) => {
-                                s.set("backgroundIssue", &json!(e))?;
-                                None
-                            }
-                        }
-                    };
-                    let (ga, gb, grader) = if let Some((ga, gb)) = external {
-                        (ga, gb, json!("jev-1.14.0"))
-                    } else if !m.is_null() {
-                        let ga = grade(s, &m, q, a, actual)?;
-                        (
-                            ga,
-                            if a == b {
-                                ga
-                            } else {
-                                grade(s, &m, q, b, actual)?
-                            },
-                            m["name"].clone(),
-                        )
-                    } else {
-                        let provider = cloud
-                            .as_ref()
-                            .filter(|_| !local_only)
-                            .ok_or("A local grader is needed for this reply.")?;
-                        let evaluate = |guess: &str| -> Res<u32> {
-                            let raw = crate::providers::blind_job(
-                                s,
-                                provider,
-                                "grading",
-                                GRADE,
-                                &[
-                                    ("situation", q),
-                                    ("prediction", guess),
-                                    ("observed", actual),
-                                ],
-                                &[],
-                            )?
-                            .ok_or("Grading will resume when a permitted model is available.")?;
-                            parsed(&raw)?["grade"]
-                                .as_u64()
-                                .filter(|v| *v <= 3)
-                                .map(|v| v as u32)
-                                .ok_or("Grader abstained.".into())
-                        };
-                        let ga = evaluate(a)?;
-                        (
-                            ga,
-                            if a == b { ga } else { evaluate(b)? },
-                            provider["model"].clone(),
-                        )
-                    };
+                    let ga = grade(s, &m, q, a, actual)?;
+                    let gb = if a == b { ga } else { grade(s, &m, q, b, actual)? };
+                    let grader = &m["name"];
                     Ok(
                         json!({"id":key,"source":v["source"],"date":now(),"category":"words","model":frozen["model"],"question":q,"actual":actual,"guess":b,"coldGuess":a,"grade":gb,"coldGrade":ga,"grader":grader,"scope":"held-out","sources":frozen["sources"],"ruleIds":frozen["rules"],"predictedAt":frozen["date"],"observedAt":v["date"],"version":frozen["version"]}),
                     )
@@ -561,7 +441,7 @@ fn reading(s: &Store, idle_only: bool) -> Res<Value> {
             }
         }
     }
-    if !m.is_null() || cloud.is_some() {
+    if !m.is_null() {
         for chunk in train.chunks(12).take(if idle_only { 8 } else { 2 }) {
             if idle_only && !crate::local::idle() {
                 pending = true;

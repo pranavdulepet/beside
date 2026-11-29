@@ -360,9 +360,13 @@ fn run() -> Res<()> {
             .cloned()
     };
     let explicit = param("--notebook").map(std::path::PathBuf::from);
-    let location = explicit
-        .map(notebook_location::Notebook::at)
+    let mut location = explicit.map(notebook_location::Notebook::at)
         .unwrap_or_else(|| notebook_location::default(&sources::home()));
+    if args.iter().any(|x| x == "--mcp") && param("--credential").is_some_and(|path|
+        std::path::Path::new(&path).parent() == Some(location.root.join(".sumi").as_path())) {
+        location.legacy = true;
+        if !location.exists() { return Err("The earlier notebook is no longer available.".into()); }
+    }
     if let Some(path) = param("--import-mail-export") {
         if !location.exists() { return Err("Open your notebook first.".into()); }
         let s = Store::open_location(location)?;

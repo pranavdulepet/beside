@@ -16,7 +16,11 @@ let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
 var result: CFTypeRef?
 var lookup = base
 lookup[kSecReturnData as String] = true
-let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+var status = SecItemCopyMatching(lookup as CFDictionary, &result)
+if status == errSecItemNotFound {
+    lookup[kSecAttrService as String] = "studio.sumi.release.catalog"
+    status = SecItemCopyMatching(lookup as CFDictionary, &result)
+}
 typealias CatalogSigner = Curve25519.Signing.PrivateKey
 let signer: CatalogSigner
 let pinned = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

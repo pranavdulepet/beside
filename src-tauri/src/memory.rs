@@ -641,27 +641,12 @@ pub fn core_notes(s: &Store, hosted: bool) -> Res<Vec<Value>> {
         .into_iter()
         .filter(|n| {
             current(n)
-                && (!hosted || dream_shareable(n))
+                && (!hosted || shareable_core_note(n))
                 && ids.as_array().is_some_and(|v| v.contains(&n["id"]))
         })
         .collect())
 }
-// Only reuse network-enabled sheets for hosted background work. A file's
-// permission is per request, so sheets containing attachments stay local here.
-const HOSTED_SHEET: &str = "
-    json_extract(c.v,'$.private')=0 AND json_extract(c.v,'$.networkClosed')=0
-    AND EXISTS (SELECT 1 FROM docs p WHERE p.kind='sheet' AND p.id=c.id AND coalesce(json_extract(p.v,'$.private'),0)=0)
-    AND NOT EXISTS (SELECT 1 FROM json_each(c.v,'$.turns') f WHERE json_array_length(f.value,'$.files')>0 OR json_extract(f.value,'$.oneQuestion')=1)";
-
-fn dream_model(s: &Store, primary: &Value) -> Value {
-    if crate::plan::selected(primary) {
-        crate::conversation::local_model(s).unwrap_or_else(|| primary.clone())
-    } else {
-        primary.clone()
-    }
-}
-
-fn dream_shareable(n: &Value) -> bool {
+fn shareable_core_note(n: &Value) -> bool {
     n["private"] != true
         && n["restricted"] != true
         && crate::plan::cloud_usable(n)
@@ -669,30 +654,29 @@ fn dream_shareable(n: &Value) -> bool {
         && crate::plan::clean(&n["text"]).is_ok()
 }
 
-fn holdout(s: &Store, after: &str, hosted: bool, exclude_chats: &[&str]) -> Res<Vec<Value>> {
+fn holdout(s: &Store, after: &str, exclude_chats: &[&str]) -> Res<Vec<Value>> {
     let conn = s.db.lock().unwrap();
-    let sql = format!("WITH later AS (SELECT CASE c.kind WHEN 'chat' THEN json_extract(old.value,'$.reply') ELSE json_extract(old.value,'$.answer') END AS situation,
+    let sql = "WITH later AS (SELECT CASE c.kind WHEN 'chat' THEN json_extract(old.value,'$.reply') ELSE json_extract(old.value,'$.answer') END AS situation,
         json_extract(t.value,'$.question') AS actual, json_extract(t.value,'$.id') AS turn_id,
         julianday(json_extract(t.value,'$.at')) AS observed,
         row_number() OVER (PARTITION BY c.kind,c.id ORDER BY julianday(json_extract(t.value,'$.at')) DESC,t.key DESC) AS position
         FROM docs c JOIN json_each(c.v,'$.turns') t JOIN json_each(c.v,'$.turns') old ON old.key=t.key-1
-        WHERE ((c.kind='chat' AND (?2=0 OR ({HOSTED_SHEET})))
-          OR (c.kind='floatingChat' AND ?2=0 AND json_extract(c.v,'$.epoch') IS
+        WHERE (c.kind='chat'
+          OR (c.kind='floatingChat' AND json_extract(c.v,'$.epoch') IS
             (SELECT json_extract(v,'$') FROM kv WHERE k='activityEpoch')))
-        AND c.id NOT IN (SELECT value FROM json_each(?3))
+        AND c.id NOT IN (SELECT value FROM json_each(?2))
         AND length(trim(situation))>0 AND length(trim(actual))>0 AND length(turn_id)>0
         AND julianday(json_extract(old.value,'$.at'))>julianday(?1)
         AND julianday(json_extract(t.value,'$.at'))>=julianday(json_extract(old.value,'$.at'))
         AND julianday(json_extract(t.value,'$.at'))>julianday('now','-60 days')
         AND julianday(json_extract(t.value,'$.at'))<=julianday('now','+1 minute')
-        ) SELECT situation,actual,turn_id FROM later WHERE position=1 ORDER BY observed DESC,turn_id LIMIT 12");
-    let mut stmt = conn.prepare(&sql).msg()?;
+        ) SELECT situation,actual,turn_id FROM later WHERE position=1 ORDER BY observed DESC,turn_id LIMIT 12";
+    let mut stmt = conn.prepare(sql).msg()?;
     let mut cases = Vec::new();
-    let rows = stmt.query_map(rusqlite::params![after,hosted,json!(exclude_chats).to_string()], |r| Ok(json!({"situation":r.get::<_,String>(0)?,"actual":r.get::<_,String>(1)?,"id":r.get::<_,String>(2)?}))).msg()?;
+    let rows = stmt.query_map(rusqlite::params![after,json!(exclude_chats).to_string()], |r| Ok(json!({"situation":r.get::<_,String>(0)?,"actual":r.get::<_,String>(1)?,"id":r.get::<_,String>(2)?}))).msg()?;
     for row in rows {
         let case = row.msg()?;
-        if (!hosted || crate::plan::clean(&case).is_ok())
-            && !cases.iter().any(|other: &Value| {
+        if !cases.iter().any(|other: &Value| {
                 other["situation"] == case["situation"] && other["actual"] == case["actual"]
             })
         {
@@ -732,7 +716,7 @@ fn replay(
     cases: &[Value],
     idle: impl Fn() -> bool,
 ) -> Res<Option<Replay>> {
-    if crate::plan::selected(model) && !baseline.iter().chain(candidate).all(dream_shareable) {
+    if !crate::models::on_device(model) {
         return Ok(None);
     }
     let mut trial = Replay::default();
@@ -754,12 +738,10 @@ fn replay(
 
 // Imported writing habits remain proposals until a later, independent sample
 // supports automatically adding one to the approved memory.
-pub fn dream_proposal(s: &Store, primary: &Value) -> Res<()> {
-    if primary.is_null() || s.get("autoStamp")? != true {
+pub fn dream_proposal(s: &Store, model: &Value) -> Res<()> {
+    if !crate::models::on_device(model) || s.get("autoStamp")? != true {
         return Ok(());
     }
-    let model = dream_model(s, primary);
-    let hosted = crate::plan::selected(&model);
     let current = crate::scroll::approved(s)?;
     for proposal in s.list("proposal")? {
         if proposal["section"] != "writing"
@@ -774,7 +756,7 @@ pub fn dream_proposal(s: &Store, primary: &Value) -> Res<()> {
             .chain(proposal["lastSeen"].as_str())
             .max()
             .unwrap_or("");
-        let cases = holdout(s, after, hosted, &[])?;
+        let cases = holdout(s, after, &[])?;
         if cases.len() < 2 {
             continue;
         }
@@ -785,7 +767,7 @@ pub fn dream_proposal(s: &Store, primary: &Value) -> Res<()> {
         }
         let mut candidate = current.clone();
         candidate.push(proposal.clone());
-        let Some(scores) = replay(s, &model, &current, &candidate, &cases, crate::local::idle)?
+        let Some(scores) = replay(s, model, &current, &candidate, &cases, crate::local::idle)?
         else {
             return Ok(());
         };
@@ -793,7 +775,7 @@ pub fn dream_proposal(s: &Store, primary: &Value) -> Res<()> {
             return Ok(());
         };
         if s.get("autoStamp")? == true
-            && holdout(s, after, hosted, &[])? == cases
+            && holdout(s, after, &[])? == cases
             && crate::scroll::approved(s)? == current
             && s.optional_doc("proposal", proposal["id"].as_str().unwrap_or(""))?
                 .as_ref()
@@ -810,18 +792,16 @@ pub fn dream_proposal(s: &Store, primary: &Value) -> Res<()> {
 }
 // An idle observation must quote a real user turn and survive a later, disjoint
 // prediction trial. The model cannot write instructions into the core.
-pub fn dream_transcript(s: &Store, primary: &Value, quiet: impl Fn() -> bool + Copy) -> Res<()> {
-    if primary.is_null() || !quiet() {
+pub fn dream_transcript(s: &Store, model: &Value, quiet: impl Fn() -> bool + Copy) -> Res<()> {
+    if !crate::models::on_device(model) || !quiet() {
         return Ok(());
     }
-    let model = dream_model(s, primary);
-    let hosted = crate::plan::selected(&model);
     let sources: Vec<(String, String, String, String, bool)> = {
         let db = s.db.lock().unwrap();
-        let sql=format!("SELECT c.id,json_extract(t.value,'$.id'),json_extract(t.value,'$.question'),json_extract(t.value,'$.at'),coalesce(json_extract(c.v,'$.networkClosed'),0) FROM docs c JOIN json_each(c.v,'$.turns') t WHERE c.kind='chat' AND (?1=0 OR ({HOSTED_SHEET})) AND json_extract(t.value,'$.at') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM kv WHERE k='examined/'||json_extract(t.value,'$.id')) AND julianday(json_extract(t.value,'$.at')) < julianday('now','-1 hour') ORDER BY julianday(json_extract(t.value,'$.at')) LIMIT 5");
-        let mut st = db.prepare(&sql).msg()?;
+        let sql="SELECT c.id,json_extract(t.value,'$.id'),json_extract(t.value,'$.question'),json_extract(t.value,'$.at'),coalesce(json_extract(c.v,'$.networkClosed'),0) FROM docs c JOIN json_each(c.v,'$.turns') t WHERE c.kind='chat' AND json_extract(t.value,'$.at') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM kv WHERE k='examined/'||json_extract(t.value,'$.id')) AND julianday(json_extract(t.value,'$.at')) < julianday('now','-1 hour') ORDER BY julianday(json_extract(t.value,'$.at')) LIMIT 5";
+        let mut st = db.prepare(sql).msg()?;
         let rows = st
-            .query_map([hosted], |r| {
+            .query_map([], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })
             .msg()?;
@@ -832,9 +812,6 @@ pub fn dream_transcript(s: &Store, primary: &Value, quiet: impl Fn() -> bool + C
             return Ok(());
         }
         let key = format!("examined/{turn}");
-        if hosted && crate::plan::clean(&json!(text)).is_err() {
-            continue;
-        }
         if text.trim_end().ends_with('?')
             || crate::sources::audit(&text).is_none()
             || timeline(s)?
@@ -844,12 +821,12 @@ pub fn dream_transcript(s: &Store, primary: &Value, quiet: impl Fn() -> bool + C
             s.set(&key, &json!(true))?;
             continue;
         }
-        let cases = holdout(s, &at, hosted, &[&sheet])?;
+        let cases = holdout(s, &at, &[&sheet])?;
         if cases.len() < 2 {
             continue;
         }
         let schema = json!({"type":"object","properties":{"quote":{"type":"string"},"topic":{"type":"string"},"scope":{"type":"string","enum":["person","project","preference","none"]}},"required":["quote","topic","scope"],"additionalProperties":false});
-        let raw=crate::plan::think(s,&model,"dream","Find one explicit, lasting statement about this person's life or preferences. Quote their exact words, without interpretation. Return none if uncertain, hypothetical, or a one-off. Topic is a short subject name.",&json!({"words":text}),160,Some(&schema))?;
+        let raw=crate::plan::think(s,model,"dream","Find one explicit, lasting statement about this person's life or preferences. Quote their exact words, without interpretation. Return none if uncertain, hypothetical, or a one-off. Topic is a short subject name.",&json!({"words":text}),160,Some(&schema))?;
         let result: Value = serde_json::from_str(&raw).msg()?;
         let quote = result["quote"].as_str().unwrap_or("").trim();
         let topic = result["topic"].as_str().unwrap_or("").trim();
@@ -865,23 +842,23 @@ pub fn dream_transcript(s: &Store, primary: &Value, quiet: impl Fn() -> bool + C
             s.set(&key, &json!(true))?;
             continue;
         }
-        let baseline = core_notes(s, hosted)?;
+        let baseline = core_notes(s, false)?;
         let until = if scope == "project" {
             crate::scroll::instant(&at).map(|d| (d + chrono::Duration::days(35)).to_rfc3339())
         } else {
             None
         };
-        let note = json!({"id":&hash(&turn)[..32],"sheet":sheet,"topic":format!("{scope}/{topic}"),"value":quote,"text":quote,"learnedAt":now(),"validFrom":at,"validUntil":until,"private":!hosted,"restricted":restricted,"scale":if scope=="project"{"phase"}else{"trait"},"fromDream":true,"dates":[]});
+        let note = json!({"id":&hash(&turn)[..32],"sheet":sheet,"topic":format!("{scope}/{topic}"),"value":quote,"text":quote,"learnedAt":now(),"validFrom":at,"validUntil":until,"private":true,"restricted":restricted,"scale":if scope=="project"{"phase"}else{"trait"},"fromDream":true,"dates":[]});
         let mut candidate = baseline.clone();
         candidate.push(note.clone());
-        let Some(grades) = replay(s, &model, &baseline, &candidate, &cases, quiet)? else {
+        let Some(grades) = replay(s, model, &baseline, &candidate, &cases, quiet)? else {
             return Ok(());
         };
         let Ok(_edit) = s.edit.try_lock() else {
             return Ok(());
         };
-        if core_notes(s, hosted)? != baseline
-            || holdout(s, &at, hosted, &[&sheet])? != cases
+        if core_notes(s, false)? != baseline
+            || holdout(s, &at, &[&sheet])? != cases
             || s.get(&format!("forgotNote/{}", hash(quote)))? == true
         {
             return Ok(());
@@ -902,20 +879,18 @@ pub fn dream_transcript(s: &Store, primary: &Value, quiet: impl Fn() -> bool + C
 }
 // Recheck an active memory against a later human statement. Unrelated replies
 // and guesses by the assistant never count toward measured precision.
-pub fn audit_note(s: &Store, primary: &Value, quiet: impl Fn() -> bool) -> Res<()> {
+pub fn audit_note(s: &Store, model: &Value, quiet: impl Fn() -> bool) -> Res<()> {
     let today = Local::now().date_naive().to_string();
-    if !quiet() || primary.is_null() || s.get("auditedNotesDay")? == today {
+    if !quiet() || !crate::models::on_device(model) || s.get("auditedNotesDay")? == today {
         return Ok(());
     }
-    let model = dream_model(s, primary);
-    let hosted = crate::plan::selected(&model);
     let mut notes = timeline(s)?;
-    notes.retain(|n| current(n) && (!hosted || dream_shareable(n)));
+    notes.retain(current);
     for note in notes.iter().take(20) {
         let after = note["learnedAt"].as_str().and_then(crate::scroll::instant);
         let words = note["text"].as_str().unwrap_or("");
         let terms = crate::conversation::words(words);
-        let hits = desk_tools::recall(s, words, hosted, chrono::Utc::now(), "")?;
+        let hits = desk_tools::recall(s, words, false, chrono::Utc::now(), "")?;
         let later: Vec<_> = hits
             .into_iter()
             .filter(|p| {
@@ -933,7 +908,7 @@ pub fn audit_note(s: &Store, primary: &Value, quiet: impl Fn() -> bool) -> Res<(
             continue;
         }
         let schema = json!({"type":"object","properties":{"result":{"type":"string","enum":["confirmed","contradicted","unknown"]},"quote":{"type":"string"}},"required":["result","quote"],"additionalProperties":false});
-        let raw=crate::plan::think(s,&model,"memory check","Does the person's later statement explicitly confirm or contradict the dated memory? If ambiguous, answer unknown. Give an exact quote from the later statement as evidence.",&json!({"memory":words,"later":later}),120,Some(&schema))?;
+        let raw=crate::plan::think(s,model,"memory check","Does the person's later statement explicitly confirm or contradict the dated memory? If ambiguous, answer unknown. Give an exact quote from the later statement as evidence.",&json!({"memory":words,"later":later}),120,Some(&schema))?;
         let out: Value = serde_json::from_str(&raw).msg()?;
         let quote = out["quote"].as_str().unwrap_or("");
         if quiet()
@@ -958,8 +933,8 @@ pub fn audit_note(s: &Store, primary: &Value, quiet: impl Fn() -> bool) -> Res<(
     s.set("auditedNotesDay", &json!(today))
 }
 
-pub fn dream_core(s: &Store, primary: &Value, idle: impl Fn() -> bool) -> Res<()> {
-    if primary.is_null() {
+pub fn dream_core(s: &Store, model: &Value, idle: impl Fn() -> bool) -> Res<()> {
+    if !crate::models::on_device(model) {
         return Ok(());
     }
     let baseline = core_notes(s, false)?;
@@ -974,7 +949,6 @@ pub fn dream_core(s: &Store, primary: &Value, idle: impl Fn() -> bool) -> Res<()
         .filter_map(|v| v["learnedAt"].as_str())
         .max()
         .unwrap_or("");
-    let model = dream_model(s, primary);
     let origins: Vec<_> = baseline
         .iter()
         .chain(&candidate)
@@ -984,7 +958,7 @@ pub fn dream_core(s: &Store, primary: &Value, idle: impl Fn() -> bool) -> Res<()
                 .flatten()
         })
         .collect();
-    let cases = holdout(s, cutoff, crate::plan::selected(&model), &origins)?;
+    let cases = holdout(s, cutoff, &origins)?;
     if cases.len() < 2 {
         return Ok(());
     }
@@ -992,14 +966,14 @@ pub fn dream_core(s: &Store, primary: &Value, idle: impl Fn() -> bool) -> Res<()
     if s.get("lastDreamTrial")?["stamp"] == stamp {
         return Ok(());
     }
-    let Some(scores) = replay(s, &model, &baseline, &candidate, &cases, idle)? else {
+    let Some(scores) = replay(s, model, &baseline, &candidate, &cases, idle)? else {
         return Ok(());
     };
     let Ok(_edit) = s.edit.try_lock() else {
         return Ok(());
     };
     if core_notes(s, false)? != baseline
-        || holdout(s, cutoff, crate::plan::selected(&model), &origins)? != cases
+        || holdout(s, cutoff, &origins)? != cases
         || core_candidates(&timeline(s)?) != candidate
     {
         return Ok(());
@@ -1156,18 +1130,18 @@ mod tests {
                 {"id":id,"at":stamp,"question":"Yes, book that one."}
             ]})).unwrap();
         }
-        let cases = holdout(&store, "2000-01-01", false, &[]).unwrap();
+        let cases = holdout(&store, "2000-01-01", &[]).unwrap();
         assert_eq!(cases.len(), 2);
         assert!(cases
             .iter()
             .all(|case| case["actual"] == "Yes, book that one."));
         assert_eq!(
-            holdout(&store, "2000-01-01", false, &["first"])
+            holdout(&store, "2000-01-01", &["first"])
                 .unwrap()
                 .len(),
             1
         );
-        assert!(holdout(&store, &stamp, false, &[]).unwrap().is_empty());
+        assert!(holdout(&store, &stamp, &[]).unwrap().is_empty());
     }
     #[test]
     fn dated_floating_followups_only_enter_local_replay() {
@@ -1186,19 +1160,18 @@ mod tests {
         record("current", Value::Null, json!(stamp));
         record("legacy", Value::Null, Value::Null);
         record("forgotten", json!("old-epoch"), json!(stamp));
-        let cases = holdout(&s, "2000-01-01", false, &[]).unwrap();
+        let cases = holdout(&s, "2000-01-01", &[]).unwrap();
         assert_eq!(
             cases,
             [
                 json!({"id":"current","situation":"Two dinners for two.","actual":"Make it three people."})
             ]
         );
-        assert!(holdout(&s, "2000-01-01", true, &[]).unwrap().is_empty());
-        assert!(holdout(&s, &stamp, false, &[]).unwrap().is_empty());
+        assert!(holdout(&s, &stamp, &[]).unwrap().is_empty());
     }
 
     #[test]
-    fn hosted_dreams_reuse_only_public_sheet_turns_and_unrestricted_notes() {
+    fn local_replay_includes_private_sheets_and_cloud_core_notes_obey_their_permissions() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::with_key(folder.path().into(), &[7; 32]).unwrap();
         let stamp = now();
@@ -1220,17 +1193,14 @@ mod tests {
                 {"id":id,"question":"Yes, just one paragraph.","at":stamp}
             ]})).unwrap();
         }
-        assert_eq!(holdout(&store, "2000-01-01", false, &[]).unwrap().len(), 3);
-        let public = holdout(&store, "2000-01-01", true, &[]).unwrap();
-        assert_eq!(public.len(), 1);
-        assert_eq!(public[0]["id"], "share");
-        assert!(!dream_shareable(
+        assert_eq!(holdout(&store, "2000-01-01", &[]).unwrap().len(), 3);
+        assert!(!shareable_core_note(
             &json!({"private":true,"text":"I choose short invitations."})
         ));
-        assert!(!dream_shareable(
+        assert!(!shareable_core_note(
             &json!({"restricted":true,"text":"I choose short invitations."})
         ));
-        assert!(dream_shareable(
+        assert!(shareable_core_note(
             &json!({"text":"I choose short invitations."})
         ));
     }

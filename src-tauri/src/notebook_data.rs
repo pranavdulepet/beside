@@ -81,12 +81,16 @@ pub fn export(s: &Store, dest: &Path) -> Res<()> {
     result
 }
 
+fn has_two_stores(root: &Path) -> bool {
+    root.join(".beside/moments.db").is_file() && root.join(".sumi/moments.db").is_file()
+}
 pub fn request_removal(s: &Store, a: &Value) -> Res<()> {
     if a["confirm"] != "Move notebook to Trash" {
         return Err("Type the confirmation exactly as shown.".into());
     }
     let _lifecycle = s.lifecycle.write().unwrap();
     let _guard = s.edit.lock().unwrap();
+    if has_two_stores(&s.root) { return Err("Two notebooks share this folder. Export the one you want to keep before removing files in Finder.".into()); }
     if !s.private().join("owned-history").is_file() {
         return Err(
             "This folder also belongs to another repository. Choose the notebook files in Finder."
@@ -115,7 +119,7 @@ pub fn finish_removal(location: &crate::notebook_location::Notebook) -> Res<()> 
     if !flag.is_file() {
         return Ok(());
     }
-    if !location.private().join("owned-history").is_file()
+    if has_two_stores(root) || !location.private().join("owned-history").is_file()
         || fs::read(&flag).msg()? != b"Move notebook to Trash"
     {
         return Err("Unreadable notebook removal request.".into());

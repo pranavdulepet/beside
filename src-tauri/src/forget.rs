@@ -110,8 +110,7 @@ pub fn source(s: &Store, source: &str) -> Res<()> {
         let tracked = scroll::git(&s.root, &["ls-tree", "-r", "--name-only", sha])?;
         if tracked.lines().any(|name| {
             name != ".gitignore" && !known.iter().any(|p| p == std::path::Path::new(name))
-        }) || scroll::git(&s.root, &["show", "-s", "--format=%ae", sha])?.trim()
-            != "local@beside.invalid"
+        }) || !matches!(scroll::git(&s.root, &["show", "-s", "--format=%ae", sha])?.trim(), "local@beside.invalid" | "local@sumi.invalid")
         {
             s.set("forgetPending", &Value::Null)?;
             return Err("This notebook includes separately authored Git history. Its owner must review that history before it is rewritten.".into());

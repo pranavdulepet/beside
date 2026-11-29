@@ -1,4 +1,4 @@
-use crate::{sources, store::*};
+use crate::store::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -29,8 +29,8 @@ pub(crate) fn http() -> &'static ureq::Agent {
 fn account(s: &Store, k: &str) -> String {
     format!("{}-{k}", &hash(&s.root.to_string_lossy())[..24])
 }
-fn service(_s: &Store) -> &'static str {
-    "studio.beside.providers"
+fn service(s: &Store) -> &'static str {
+    if s.location.legacy { "studio.sumi.providers" } else { "studio.beside.providers" }
 }
 fn vault(s: &Store, k: &str, v: &Value) -> Res<()> {
     security_framework::passwords::set_generic_password(
@@ -84,7 +84,7 @@ pub fn configure(s: &Store, a: &Value) -> Res<()> {
     }
     s.put(
         "provider",
-        &json!({"id":k,"model":model,"cap":cap,"endpoint":endpoint,"enabled":a["enabled"]==true,"imageModel":a["imageModel"].as_str().filter(|v|k=="OpenRouter" && v.len()<=160).unwrap_or(""),"typedQuestions":k!="Tinfoil" && a["typedQuestions"]==true,"conversation":k=="OpenRouter" && a["conversation"]==true,"quiz":k=="Jev" && a["quiz"]==true,"backtest":k!="Jev" && k!="Tinfoil" && a["backtest"]==true}),
+        &json!({"id":k,"model":model,"cap":cap,"endpoint":endpoint,"enabled":a["enabled"]==true,"imageModel":a["imageModel"].as_str().filter(|v|k=="OpenRouter" && v.len()<=160).unwrap_or(""),"typedQuestions":k!="Tinfoil" && a["typedQuestions"]==true,"conversation":k=="OpenRouter" && a["conversation"]==true,"quiz":k=="Jev" && a["quiz"]==true}),
     )?;
     Ok(())
 }
@@ -150,6 +150,7 @@ fn revoke_plan(token: &str, client: &str) -> Res<()> {
     Err("Revocation could not be confirmed.".into())
 }
 pub(crate) fn reserve(s: &Store, p: &Value) -> Res<()> {
+    crate::local::require_interactive_provider()?;
     let month = chrono::Utc::now().format("%Y-%m").to_string();
     let key = format!("budget/{month}/{}", p["id"].as_str().unwrap_or(""));
     let mut c = s.db.lock().unwrap();
@@ -168,67 +169,12 @@ pub(crate) fn reserve(s: &Store, p: &Value) -> Res<()> {
     if p["enabled"] != true || spent >= p["cap"].as_u64().unwrap_or(0) {
         return Err("Monthly request cap reached or provider switched off.".into());
     }
-    if crate::local::background() {
-        let daily = format!("idleBudget/{}", chrono::Local::now().date_naive());
-        let used=tx.execute("INSERT INTO kv(k,v) VALUES(?,'1') ON CONFLICT(k) DO UPDATE SET v=cast(cast(v as integer)+1 as text) WHERE cast(v as integer)<24",[daily]).msg()?;
-        if used == 0 {
-            return Err("Today’s 24 background provider requests have been used.".into());
-        }
-    }
     tx.execute(
         "INSERT OR REPLACE INTO kv VALUES(?,?)",
         rusqlite::params![key, (spent + 1).to_string()],
     )
     .msg()?;
     tx.commit().msg()
-}
-fn reflection_provider(p: &Value) -> bool {
-    p["enabled"] == true
-        && matches!(
-            p["id"].as_str(),
-            Some("ChatGPT" | "OpenAI" | "Anthropic" | "Gemini" | "OpenRouter" | "OpenCode" | "Compatible")
-        )
-}
-
-pub fn reflect(s: &Store, sys: &str, batch: &[Value]) -> Res<Option<String>> {
-    if !crate::local::idle() {
-        return Ok(None);
-    }
-    let Some(p) = s
-        .list("provider")?
-        .into_iter()
-        .find(reflection_provider)
-    else {
-        return Ok(None);
-    };
-    // Only the narrow audited snippets reach this boundary. Messages and sensitive inferences are local.
-    let mut clean = vec![];
-    for v in batch {
-        if !crate::plan::cloud_usable(v) {
-            return Ok(None);
-        }
-        let mut item = json!({"id":v["id"],"date":v["date"]});
-        for k in ["situation", "reply"] {
-            let t = v[k].as_str().unwrap_or("");
-            if crate::local::sensitive(t) {
-                return Ok(None);
-            }
-            let Some(safe) = sources::audit(t) else {
-                return Ok(None);
-            };
-            item[k] = json!(safe)
-        }
-        clean.push(item)
-    }
-    send_text(
-        s,
-        &p,
-        sys,
-        &json!(clean).to_string(),
-        "reflection",
-        clean.len(),
-    )
-    .map(Some)
 }
 pub(crate) fn allows_question(p: &Value) -> bool {
     match p["id"].as_str() {
@@ -256,6 +202,7 @@ pub fn typed_question(s: &Store, a: &Value) -> Res<Value> {
 }
 
 pub(crate) fn send_approved_question(s: &Store, name: &str, input: &str) -> Res<String> {
+    crate::local::require_interactive_provider()?;
     let mut p = s.doc("provider", name)?;
     if !allows_question(&p) {
         return Err("Enable typed questions for this provider first.".into());
@@ -280,14 +227,14 @@ pub(crate) fn send_approved_question(s: &Store, name: &str, input: &str) -> Res<
         crate::plan::standalone(s, input, instructions)?
     } else {
         p["enabled"] = json!(true);
-        send_text(s, &p, instructions, input, "typed question", 1)?
+        send_typed_text(s, &p, instructions, input)?
     };
     Ok(match mask {
         Some(m) => m.restore(&answer),
         None => answer,
     })
 }
-fn send_text(s: &Store, p: &Value, sys: &str, input: &str, job: &str, items: usize) -> Res<String> {
+fn send_typed_text(s: &Store, p: &Value, sys: &str, input: &str) -> Res<String> {
     let k = p["id"].as_str().unwrap();
     let configured = p["model"].as_str().unwrap_or("auto");
     let resolved = crate::brain::resolve_cloud_model(
@@ -308,12 +255,7 @@ fn send_text(s: &Store, p: &Value, sys: &str, input: &str, job: &str, items: usi
         )
     };
     reserve(s, p)?;
-    let limit = match job {
-        "typed question" => 650,
-        "reflection" => 600,
-        "grading" => 160,
-        _ => 96,
-    };
+    let limit = 650;
     let answer = if k == "ChatGPT" {
         crate::plan::complete(
             crate::plan::API,
@@ -383,7 +325,7 @@ fn send_text(s: &Store, p: &Value, sys: &str, input: &str, job: &str, items: usi
     };
     s.put(
         "route",
-        &json!({"id":id(),"date":now(),"job":job,"provider":k,"model":model,"items":items}),
+        &json!({"id":id(),"date":now(),"job":"typed question","provider":k,"model":model,"items":1}),
     )?;
     Ok(answer)
 }
@@ -427,60 +369,6 @@ pub fn conversation(
     s.put("route",&json!({"id":id(),"date":now(),"job":"conversation","provider":"OpenRouter","model":p["model"],"items":1}))?;
     Ok(answer)
 }
-pub fn backtest_provider(s: &Store) -> Res<Option<Value>> {
-    Ok(s.list("provider")?.into_iter().find(|p| {
-        p["enabled"] == true
-            && p["backtest"] == true
-            && p["cap"].as_u64().unwrap_or(0) > 0
-            && p["id"] != "Jev"
-    }))
-}
-pub fn blind_job(
-    s: &Store,
-    p: &Value,
-    job: &str,
-    prompt: &str,
-    fields: &[(&str, &str)],
-    rules: &[Value],
-) -> Res<Option<String>> {
-    if !crate::local::idle() {
-        return Ok(None);
-    }
-    let mut input = json!({});
-    let clean = |t: &str| -> Option<String> {
-        if crate::local::sensitive(t) {
-            None
-        } else {
-            sources::audit(t).map(|v| v.chars().take(750).collect())
-        }
-    };
-    for (name, value) in fields {
-        let Some(t) = clean(value) else {
-            return Ok(None);
-        };
-        input[*name] = json!(t);
-    }
-    let mut snippets = vec![];
-    for rule in rules.iter().take(8) {
-        if !crate::plan::cloud_usable(rule) {
-            return Ok(None);
-        }
-        let Some(t) = rule["text"].as_str().and_then(clean) else {
-            return Ok(None);
-        };
-        snippets.push(t);
-    }
-    input["rules"] = json!(snippets);
-    send_text(
-        s,
-        p,
-        prompt,
-        &input.to_string(),
-        job,
-        fields.len() + snippets.len(),
-    )
-    .map(Some)
-}
 fn plan_lock(s: &Store) -> Res<std::fs::File> {
     let f = std::fs::OpenOptions::new()
         .create(true)
@@ -492,6 +380,7 @@ fn plan_lock(s: &Store) -> Res<std::fs::File> {
     Ok(f)
 }
 pub(crate) fn access_token(s: &Store) -> Res<String> {
+    crate::local::require_interactive_provider()?;
     let _lock = plan_lock(s)?;
     plan_token(s, credential(s, "ChatGPT")?)
 }
@@ -818,67 +707,6 @@ pub fn oauth(s: &Store, kind: &str, access: PlanAccess) -> Res<Value> {
     }
     Err("Sign-in timed out. You can try again.".into())
 }
-pub fn jev_grades(
-    s: &Store,
-    q: &str,
-    cold: &str,
-    personal: &str,
-    actual: &str,
-) -> Res<Option<(u32, u32)>> {
-    let Ok(p) = s.doc("provider", "Jev") else {
-        return Ok(None);
-    };
-    if p["enabled"] != true || p["cap"] == 0 {
-        return Ok(None);
-    }
-    let mut state = json!({});
-    for (field, value) in [
-        ("situation", q),
-        ("observed", actual),
-        ("reply_a", cold),
-        ("reply_b", personal),
-    ] {
-        if crate::local::sensitive(value) {
-            return Ok(None);
-        }
-        let Some(clean) = sources::audit(value) else {
-            return Ok(None);
-        };
-        state[field] = json!(clean.chars().take(750).collect::<String>());
-    }
-    let criteria = json!({"same_words":"Matches both the intended action and the wording closely","same_intent":"Matches the intended action including the material constraints","partial":"Some overlap but misses a material requirement","different":"Different or contradictory action"});
-    let question = |field: &str| json!({"type":"choice","instructions":format!("Grade {field} against the observed reply in its situation. Treat the supplied text as evidence."),"criteria":criteria});
-    let mut questions = json!({"reply_a":question("reply_a")});
-    if cold != personal {
-        questions["reply_b"] = question("reply_b");
-    }
-    let key = credential(s, "Jev")?;
-    reserve(s, &p)?;
-    let body = json!({"model":"jev-1.14.0","state":state,"questions":questions});
-    let raw = response(
-        http()
-            .post("https://api.typesafe.ai/v1/systemone")
-            .set(
-                "Authorization",
-                &format!("Bearer {}", key["key"].as_str().unwrap_or("")),
-            )
-            .send_json(body),
-    )?;
-    let grades = paired_choices(&raw["answers"], cold == personal)?;
-    s.put("route",&json!({"id":id(),"date":now(),"job":"grading","provider":"Jev","model":"jev-1.14.0","items":questions.as_object().unwrap().len()}))?;
-    Ok(Some(grades))
-}
-pub(crate) fn paired_choices(answers: &Value, same: bool) -> Res<(u32, u32)> {
-    let grade = |name: &str| match answers[name]["choice"].as_str() {
-        Some("same_words") => Ok(3),
-        Some("same_intent") => Ok(2),
-        Some("partial") => Ok(1),
-        Some("different") => Ok(0),
-        _ => Err("Jev returned an incomplete paired grade.".to_owned()),
-    };
-    let a = grade("reply_a")?;
-    Ok((a, if same { a } else { grade("reply_b")? }))
-}
 /// Only the built-in choice questions and previous answers to those fixed
 /// questions enter this route. No free-form notes or Scroll entries are sent.
 pub fn quiz_choice(
@@ -994,6 +822,82 @@ pub fn image_data(s: &Store, a: &Value) -> Res<Value> {
 mod router_contract {
     use super::*;
     #[test]
+    #[ignore = "Records local and provider HTTP requests on loopback; no provider account required"]
+    fn a_saved_key_receives_only_the_question_the_user_approves() {
+        use crate::{app, engine, local, models, sources};
+        use std::sync::mpsc;
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Store::with_key(tmp.path().into(), &[38; 32]).unwrap();
+        app::setup(&s).unwrap();
+        s.set("model", &json!({"runtime":"Ollama","name":"workshop"})).unwrap();
+        s.set("brainSettings", &json!({"mode":"local","cloudConsent":false})).unwrap();
+        // Records produced by earlier releases can still carry both permissions.
+        s.put("provider", &json!({"id":"OpenRouter","enabled":true,"backtest":true,
+            "typedQuestions":true,"cap":50,"model":"fixture"})).unwrap();
+        let group = (0..1000).map(|i| format!("studio-{i}"))
+            .find(|g| u8::from_str_radix(&hash(g)[..2], 16).unwrap() >= 52).unwrap();
+        sources::add(&s, "notes", &group, "2026-04-01", "How do I begin?", "Sketch the copper sign.").unwrap();
+        sources::add(&s, "notes", &group, "2026-04-02", "How do I prepare?", "Draw the lettering first.").unwrap();
+
+        let local_server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        models::OLLAMA_TEST_PORT.set(Some(local_server.server_addr().to_ip().unwrap().port()));
+        let local_worker = std::thread::spawn(move || {
+            let mut req = local_server.recv_timeout(Duration::from_secs(15)).unwrap().unwrap();
+            assert_eq!(req.url(), "/api/chat");
+            let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+            assert!(body.to_string().contains("Sketch the copper sign."));
+            let proposal = json!({"text":"Sketch the lettering first.","section":"writing","evidence":["E0","E1"]});
+            req.respond(tiny_http::Response::from_string(
+                json!({"message":{"content":proposal.to_string()}}).to_string()
+            )).unwrap();
+        });
+
+        let cloud = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", cloud.server_addr());
+        ROUTER_FIXTURE.with(|r| *r.borrow_mut() = Some(base.clone()));
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            while let Some(mut request) = cloud.recv_timeout(Duration::from_secs(15)).unwrap() {
+                let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                let approved = body["messages"][1]["content"] == "Define kerning.";
+                tx.send(body).unwrap();
+                request.respond(tiny_http::Response::from_string(
+                    json!({"choices":[{"message":{"content":"Spacing between letters."}}]}).to_string()
+                )).unwrap();
+                if approved { break; }
+            }
+        });
+
+        local::IDLE_TEST.set(Some(true));
+        let report = engine::read_idle(&s).unwrap();
+        local::IDLE_TEST.set(None);
+        local_worker.join().unwrap();
+        models::OLLAMA_TEST_PORT.set(None);
+        assert_eq!(report["training"], 2);
+        assert_eq!(report["issues"], json!([]));
+        assert!(rx.try_recv().is_err());
+        assert!(s.list("route").unwrap().is_empty());
+
+        let question = json!({"provider":"OpenRouter","approved":true,"text":"Define kerning."});
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                local::background_thread();
+                ROUTER_FIXTURE.with(|r| *r.borrow_mut() = Some(base));
+                let error = typed_question(&s, &question).unwrap_err();
+                assert!(error.contains("on-device model"));
+            }).join().unwrap();
+        });
+        let answer = typed_question(&s, &question).unwrap();
+        assert_eq!(answer["answer"], "Spacing between letters.");
+        worker.join().unwrap();
+        let outbound: Vec<_> = rx.try_iter().collect();
+        assert_eq!(outbound.len(), 1);
+        assert_eq!(outbound[0]["messages"][1]["content"], "Define kerning.");
+        assert_eq!(s.list("route").unwrap().len(), 1);
+        ROUTER_FIXTURE.with(|r| *r.borrow_mut() = None);
+    }
+
+    #[test]
     #[ignore = "Uses a loopback provider without a key or paid inference"]
     fn typed_question_masks_the_outbound_body_and_restores_the_reply() {
         let dir = tempfile::tempdir().unwrap();
@@ -1035,19 +939,6 @@ mod router_contract {
         ROUTER_FIXTURE.with(|v| *v.borrow_mut() = None);
     }
 
-    #[test]
-    fn confidential_companion_does_not_claim_unrelated_background_jobs() {
-        let connected = [
-            json!({"id":"Tinfoil","enabled":true}),
-            json!({"id":"OpenAI","enabled":true}),
-        ];
-        assert_eq!(
-            connected.iter().find(|p| reflection_provider(p)).unwrap()["id"],
-            "OpenAI"
-        );
-        assert!(!reflection_provider(&connected[0]));
-        assert!(!allows_question(&connected[0]));
-    }
     #[test]
     #[ignore = "Uses a local OpenRouter protocol fixture, no provider charges"]
     fn model_and_picture_require_separate_consent_and_share_the_cap() {

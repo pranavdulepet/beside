@@ -88,7 +88,7 @@ pub fn approved(s: &Store) -> Res<Vec<Value>> {
     approved_at(&s.root)
 }
 fn metadata(block: &str) -> Option<(&str,&str)> {
-    block.rsplit_once("<!-- beside ")
+    block.rsplit_once("<!-- beside ").or_else(|| block.rsplit_once("<!-- sumi "))
 }
 pub(crate) fn approved_at(root: &Path) -> Res<Vec<Value>> {
     let mut all = vec![];

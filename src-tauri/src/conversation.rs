@@ -77,7 +77,7 @@ fn skills_in(dir: &std::path::Path) -> Res<Vec<Value>> {
             let mut body = body.trim_start_matches("<!-- local -->").trim();
             let mut learned = Value::Null;
             if let Some((metadata, rest)) = body
-                .strip_prefix("<!-- beside-method ")
+                .strip_prefix("<!-- beside-method ").or_else(|| body.strip_prefix("<!-- sumi-method "))
                 .and_then(|s| s.split_once(" -->\n"))
             {
                 learned = serde_json::from_str(metadata).unwrap_or(Value::Null);
@@ -202,8 +202,11 @@ pub(crate) fn local_model(s: &Store) -> Option<Value> {
     {
         return Some(last);
     }
-    let memory = local::fit(s)["memory"].as_u64().unwrap_or(0);
     let available = models::inventory();
+    if available.is_empty() {
+        return None;
+    }
+    let memory = local::fit(s)["memory"].as_u64().unwrap_or(0);
     available
         .iter()
         .find(|m| m["runtime"] == last["runtime"] && m["name"] == last["name"])
@@ -215,6 +218,17 @@ pub(crate) fn local_model(s: &Store) -> Option<Value> {
                     .is_some_and(|n| n > 0 && n.saturating_mul(2) + 4_000_000_000 < memory)
             })
         })
+}
+
+/// Automatic work can use the selected local runtime or an installed local fallback.
+pub(crate) fn learning_model(s: &Store, primary: &Value) -> Option<Value> {
+    if models::on_device(primary) {
+        Some(primary.clone())
+    } else if plan::selected(primary) {
+        local_model(s).filter(models::on_device)
+    } else {
+        None
+    }
 }
 
 fn choose_model(
@@ -553,7 +567,7 @@ fn retire_unused(s: &Store) -> Res<()> {
     s.set("skillsReviewedOn", &json!(today))
 }
 // If a reflection is interrupted, the idle worker can finish it on this Mac.
-pub fn dream(s: &Store, early: bool) -> Res<()> {
+pub fn dream(s: &Store, early: bool) -> Res<bool> {
     let primary = s.get("model")?;
     let quiet = || {
         if early {
@@ -562,14 +576,18 @@ pub fn dream(s: &Store, early: bool) -> Res<()> {
             local::idle()
         }
     };
-    memory::audit_note(s, &primary, quiet)?;
-    memory::dream_transcript(s, &primary, quiet)?;
-    memory::dream_core(s, &primary, quiet)?;
-    memory::dream_proposal(s, &primary)?;
+    let model = learning_model(s, &primary);
+    if let Some(model) = &model {
+        memory::audit_note(s, model, quiet)?;
+        memory::dream_transcript(s, model, quiet)?;
+        memory::dream_core(s, model, quiet)?;
+        memory::dream_proposal(s, model)?;
+    }
     let Ok(_edit) = s.edit.try_lock() else {
-        return Ok(());
+        return Ok(false);
     };
     retire_unused(s)?;
+    let Some(model) = model else { return Ok(false) };
     let job = {
         let db = s.db.lock().unwrap();
         use rusqlite::OptionalExtension;
@@ -578,20 +596,12 @@ pub fn dream(s: &Store, early: bool) -> Res<()> {
             .transpose()
             .msg()?
     };
-    let Some(mut job) = job else { return Ok(()) };
-    let primary = s.get("model")?;
-    let model = if plan::selected(&primary) {
-        local_model(s)
-    } else {
-        Some(primary)
-    };
+    let Some(mut job) = job else { return Ok(true) };
     job["retry"] = json!(now());
     s.put("methodReflection", &job)?;
-    if let Some(model) = model {
-        reflect_method(s, &job["task"], &model)?;
-        s.del("methodReflection", job["id"].as_str().unwrap())?;
-    }
-    Ok(())
+    reflect_method(s, &job["task"], &model)?;
+    s.del("methodReflection", job["id"].as_str().unwrap())?;
+    Ok(true)
 }
 fn finish_turn(s: &Store, chat: &mut Value, sheet: &str, question: &str) -> Res<()> {
     if let Some(job) = chat.get("pendingReflection") {
@@ -1185,7 +1195,7 @@ pub fn ask_with(s: &Store, a: &Value, sink: &mut dyn FnMut(&str)) -> Res<Value> 
         let job = json!({"id":key,"at":at.to_rfc3339(),"task":task});
         chat["pendingReflection"] = job.clone();
         // Explicit instructions take effect immediately. Repeated behavior is consolidated at idle.
-        if revise || local.is_none() {
+        if revise && local.as_ref().is_some_and(models::on_device) {
             reflection = Some(job);
         }
     }

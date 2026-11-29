@@ -2,6 +2,8 @@ use crate::store::*;
 use serde_json::{json, Value};
 use std::time::Duration;
 const OLLAMA: &str = "http://127.0.0.1:11434";
+#[cfg(test)]
+thread_local! { pub(crate) static OLLAMA_TEST_PORT: std::cell::Cell<Option<u16>> = const {std::cell::Cell::new(None)}; }
 const STUDIO: &str = "http://127.0.0.1:1234";
 const MLX: &str = "http://127.0.0.1:8080";
 fn agent(t: u64) -> &'static ureq::Agent {
@@ -23,6 +25,16 @@ fn agent(t: u64) -> &'static ureq::Agent {
     });
     if t <= 5 { &DISCOVER } else { &INFER }
 }
+fn local_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(":cloud") && !name.ends_with("-cloud")
+}
+
+pub(crate) fn on_device(model: &Value) -> bool {
+    matches!(model["runtime"].as_str(), Some("Beside" | "Ollama" | "LM Studio" | "MLX"))
+        && model["name"].as_str().is_some_and(local_name)
+        && !model["remote_host"].is_string() && !model["remote_model"].is_string()
+}
+
 pub fn inventory() -> Vec<Value> {
     let mut out = vec![];
     for (kind, base, url, field, name) in [
@@ -34,7 +46,7 @@ pub fn inventory() -> Vec<Value> {
             if let Ok(v) = resp.into_json::<Value>() {
                 for m in v[field].as_array().into_iter().flatten() {
                     if let Some(n) = m[name].as_str() {
-                        if !n.contains(":cloud") && !n.ends_with("-cloud") {
+                        if local_name(n) && !m["remote_host"].is_string() && !m["remote_model"].is_string() {
                             out.push(json!({"runtime":kind,"name":n,"bytes":m["size"].as_u64().unwrap_or(0)}))
                         }
                     }
@@ -107,9 +119,13 @@ pub(crate) fn infer_messages(
     if config["runtime"] == "Beside" {
         return crate::bundled::infer(config, json!(messages), limit, schema, sink);
     }
+    #[cfg(test)]
+    let ollama = OLLAMA_TEST_PORT.get().map_or_else(|| OLLAMA.to_owned(), |port| format!("http://127.0.0.1:{port}"));
+    #[cfg(not(test))]
+    let ollama = OLLAMA;
     let (url, mut body) = match config["runtime"].as_str() {
         Some("Ollama") => (
-            format!("{OLLAMA}/api/chat"),
+            format!("{ollama}/api/chat"),
             json!({"model":name,"stream":false,"think":false,"keep_alive":"15m","messages":messages,"options":{"temperature":0,"num_predict":limit,"num_ctx":16384}}),
         ),
         Some("LM Studio") => (

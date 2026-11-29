@@ -63,7 +63,7 @@ pub fn start(s: Arc<Store>) {
                 continue;
             }
             match crate::conversation::dream(&s, early) {
-                Ok(()) if early && s.get("longConversationDream").ok() == Some(queued) => {
+                Ok(true) if early && s.get("longConversationDream").ok() == Some(queued) => {
                     let _ = s.set("longConversationDream", &Value::Null);
                 }
                 Err(e) => {
@@ -262,10 +262,8 @@ pub fn tune(s: &Store) -> Res<()> {
     s.set("ghostRepeat", &json!(min_repeat))?;
     let moments = sources::moments(s, "tune", 12)?;
     let primary = s.get("model")?;
-    let m = if plan::selected(&primary) {
-        crate::conversation::local_model(s).unwrap_or(primary)
-    } else {
-        primary
+    let Some(m) = crate::conversation::learning_model(s, &primary) else {
+        return Ok(());
     };
     let mut seen = HashSet::new();
     let moments: Vec<_> = moments
@@ -278,8 +276,7 @@ pub fn tune(s: &Store) -> Res<()> {
     let reserved = usize::max(2, moments.len() / 3);
     let previous_cutoff = s.get("tuneConfirmedThrough")?;
     let previous_time = previous_cutoff.as_str().and_then(scroll::instant);
-    if m.is_null()
-        || moments.len() < 4
+    if moments.len() < 4
         || moments
             .iter()
             .take(reserved)

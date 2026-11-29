@@ -137,6 +137,9 @@ impl Store {
         FOREIGN KEY(kind,chat) REFERENCES docs(kind,id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS docs_kind ON docs(kind);
     CREATE INDEX IF NOT EXISTS waiting_agent_log ON docs(kind) WHERE kind='log' AND json_extract(v,'$.status')='waiting';").msg()?;
+        if location.legacy {
+            conn.execute("UPDATE kv SET v=json_set(v,'$.runtime','Beside') WHERE k IN ('model','previousLocalModel') AND json_extract(v,'$.runtime')='Sumi'",[]).msg()?;
+        }
         Ok(Self {
             root, location,
             db: Mutex::new(conn),

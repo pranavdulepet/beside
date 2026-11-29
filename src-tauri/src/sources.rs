@@ -79,7 +79,7 @@ pub fn files(path: &Path, ext: &[&str]) -> Vec<PathBuf> {
         .filter_entry(|e| {
             !matches!(
                 e.file_name().to_str(),
-                Some(".git" | "node_modules" | ".beside")
+                Some(".git" | "node_modules" | ".beside" | ".sumi")
             )
         })
         .filter_map(Result::ok)

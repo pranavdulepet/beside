@@ -372,7 +372,7 @@ export function BrainPicker({
                 <strong>
                   {CLOUD_PRESETS[selectedCloud]?.label || selectedCloud}
                 </strong>
-                . Excluded apps stay local.
+                . Background learning stays on this Mac.
               </span>
             </label>
             <label className="check"><input type="checkbox" checked={brain?.maskCloudText === true}

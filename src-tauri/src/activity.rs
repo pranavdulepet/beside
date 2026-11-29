@@ -800,10 +800,10 @@ pub fn correct(s: &Store, a: &Value) -> Res<Value> {
 }
 pub(crate) fn private_model(s: &Store) -> Option<Value> {
     let m = s.get("model").ok()?;
-    if ["Beside", "Ollama", "LM Studio", "MLX"].contains(&m["runtime"].as_str().unwrap_or("")) {
+    if crate::models::on_device(&m) {
         Some(m)
     } else {
-        conversation::local_model(s)
+        conversation::local_model(s).filter(crate::models::on_device)
     }
 }
 fn search(s: &Store, question: &str, prior: &[String]) -> Res<Vec<Value>> {

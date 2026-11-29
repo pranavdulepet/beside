@@ -9,7 +9,7 @@ Beside is a personal assistant for your Mac. Press **⌥⇧Space** where you’r
 - **Finds what you closed.** Searches recent screens, Apple Notes, Mail exports, and folders you choose so you don’t hunt for something you read earlier.
 - **Helps in any app.** Tap **⌥⇧Space** to type, hold it to speak, ask where to click on screen for step-by-step pointers, or listen to a reply aloud.
 - **Steps in quietly.** Shows a small menu bar dot when a matching note, error, reply draft, or upcoming meeting comes up during a pause in typing, and backs off when you dismiss it.
-- **Local by default.** With a local model and no connected cloud provider, model inference stays on your Mac. Public web lookups send search terms. Beside encrypts screen history and floating chats. [What connected providers can receive](docs/guide.md#models-web-search-and-cloud-sharing)
+- **Local by default.** Background learning runs on your Mac. You can choose a cloud model for replies. Public web lookups send search terms. Beside encrypts screen history and floating chats. [What connected providers can receive](docs/guide.md#models-web-search-and-cloud-sharing)
 - **Context you own.** Turns your corrections into plain Markdown files on your Mac and lets you share chosen sections with tools like ChatGPT Work mode, Claude Code, Claude Desktop, and Cursor.
 
 ## Try Beside

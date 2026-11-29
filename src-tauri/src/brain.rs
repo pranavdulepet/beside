@@ -514,6 +514,7 @@ impl CloudGrant {
         Ok(())
     }
     fn check(&self, s: &Store, provider: &str) -> Res<()> {
+        crate::local::require_interactive_provider()?;
         if self.settings["mode"] != "cloud" || self.settings["provider"] != provider
             || self.settings["cloudConsent"] != true
         {

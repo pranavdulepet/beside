@@ -37,12 +37,22 @@ pub fn quiet_after_chat() -> bool {
 pub fn keyboard_idle_seconds() -> f64 {
     unsafe { beside_keyboard_idle_seconds() }
 }
+#[cfg(test)]
+thread_local! { pub(crate) static IDLE_TEST: std::cell::Cell<Option<bool>> = const {std::cell::Cell::new(None)}; }
 pub fn idle() -> bool {
+    #[cfg(test)]
+    if let Some(value) = IDLE_TEST.get() { return value; }
     unsafe { beside_heavy_allowed() != 0 }
 }
 thread_local! {static IN_BACKGROUND:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub fn background() -> bool {
     IN_BACKGROUND.with(|v| v.get())
+}
+pub(crate) fn require_interactive_provider() -> Res<()> {
+    if background() {
+        return Err("Automatic notebook learning needs an on-device model.".into());
+    }
+    Ok(())
 }
 pub fn background_thread() {
     IN_BACKGROUND.with(|v| v.set(true));

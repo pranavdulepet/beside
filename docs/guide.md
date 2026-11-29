@@ -40,7 +40,7 @@ When you remove a Notes or Mail import, Beside removes its passages and cleans u
 
 ## Models, web search, and cloud sharing
 
-**On-device** selects the model for the floating assistant. The notebook has separate provider settings. In 1.4.21, saving a supported cloud API key also enables that provider for idle notebook learning. It can receive filtered examples from eligible conversations even if the floating assistant is set to On-device. To keep model inference local throughout Beside, use a local model and **Disconnect** saved cloud providers in Settings. Public lookups and model downloads use the network separately.
+**On-device** selects the model for the floating assistant. The notebook has its own model choice for conversations and readings you start. Saved cloud keys can stay connected. Automatic learning uses a model on your Mac and waits if one is unavailable. Public lookups and model downloads use the network separately.
 
 - **Public search.** A current public question can send its search terms to Exa or a fallback (Brave if configured, then DuckDuckGo). Exa can also receive a public result URL to fetch the page. Private-looking queries are filtered. The search service sees the terms it receives.
 - **Destination weather.** With forecasts enabled, a supported baggage question can send the arrival airport’s rounded coordinates to Open-Meteo. Beside picks the travel date locally. Your packing list stays on your Mac.

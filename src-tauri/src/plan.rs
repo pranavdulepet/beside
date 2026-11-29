@@ -45,6 +45,7 @@ pub(crate) fn clean(value: &Value) -> Res<Value> {
 }
 
 pub(crate) fn session(s: &Store) -> Res<(String, String)> {
+    crate::local::require_interactive_provider()?;
     #[cfg(test)]
     if let Some(port) = tests::TEST_PORT.get() {
         return Ok((
@@ -777,6 +778,20 @@ mod tests {
             "privatecanary",
         )
         .unwrap();
+        // A plan-only notebook retains pending learning when no on-device model is installed.
+        let job = json!({"id":"skill-to-review","at":now(),"task":{"id":"workshop","cue":"My notebook planning method"}});
+        s.put("methodReflection", &job).unwrap();
+        crate::local::IDLE_TEST.set(Some(true));
+        let idle = engine::read_idle(&s).unwrap();
+        assert_eq!(idle["pending"], true);
+        assert_eq!(idle["tested"], 0);
+        assert!(!crate::conversation::dream(&s, false).unwrap());
+        crate::jobs::tune(&s).unwrap();
+        crate::local::IDLE_TEST.set(None);
+        assert_eq!(s.doc("methodReflection","skill-to-review").unwrap(), job);
+        assert!(s.list("route").unwrap().is_empty());
+        assert!(s.list("prediction").unwrap().is_empty());
+        // Starting a reading explicitly still uses the plan chosen for this notebook.
         let report = engine::read(&s).unwrap();
         assert_eq!(report["tested"], 1, "{report}");
         let pred = s.list("prediction").unwrap();

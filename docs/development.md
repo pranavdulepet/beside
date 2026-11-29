@@ -40,12 +40,13 @@ scripts/release.sh
 npm run test:ui
 ```
 
-The browser suite uses Google Chrome, an installed Ollama `llama3.2:3b` model and temporary notebooks. These additional native checks exercise the agent endpoint, cloud masking against a loopback server, and two public services. The public checks send a general search or verify attestation without submitting a notebook prompt.
+The browser suite uses Google Chrome, an installed Ollama `llama3.2:3b` model and temporary notebooks. The loopback provider tests record which requests leave during learning and after an approved cloud question. They also cover cloud masking and a notebook that has a ChatGPT plan but no local model. The other checks below exercise the agent endpoint and two public services. The public checks send a general search or verify attestation without submitting a notebook prompt.
 
 ```sh
 cd src-tauri
 cargo test --locked checks::agent_over_http -- --ignored
 cargo test --locked providers::router_contract -- --ignored
+cargo test --locked plan::tests -- --ignored
 cargo test --locked keyless_public_search -- --ignored
 cargo test --locked verify_real_attestation -- --ignored
 ```
