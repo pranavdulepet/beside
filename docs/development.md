@@ -64,7 +64,7 @@ To measure a saved-line lookup on a real Mac, compile the native check with `swi
 
 ## Package and distribute
 
-For repeated installs on your own Mac, build the app and run `scripts/install-local.sh`. It signs the bundle with your Apple Development identity and keeps the app at `~/Applications/Beside.app`. When upgrading an older installation, the installer keeps its former executable path available for connected agents. It verifies each update against the installed signature’s designated requirement before replacing the bundle. The first switch from an ad-hoc build can require a fresh macOS grant. Use this same install path and identity for subsequent updates.
+For repeated installs on your own Mac, build the app and run `scripts/install-local.sh`. It signs the bundle with your Apple Development identity and keeps the app at `~/Applications/Beside.app`. It verifies each update against the installed signature’s designated requirement before replacing the bundle. The first switch from an ad-hoc build can require a fresh macOS grant. Use this same install path and identity for subsequent updates.
 
 To make and verify the distributable bundle and the website download, run `scripts/release.sh`. The standalone landing page is `website/index.html`. It loads its fonts and paper locally. On disk and on localhost the download uses the adjacent Mac archive. The public page links to the latest release. GitHub Pages deploys the website from `main` through the Pages workflow.
 

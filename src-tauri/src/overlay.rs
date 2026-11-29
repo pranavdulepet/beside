@@ -152,6 +152,20 @@ pub fn wants_guidance(question: &str) -> bool {
     DIRECT.is_match(&q) || (ASK.is_match(&q) && INTERFACE.is_match(&q))
 }
 
+pub fn guidance_elements(snap: &Value, question: &str) -> Vec<Value> {
+    static ACTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(click|tap|press|choose|select|enable|disable|toggle|which button)\b").unwrap()
+    });
+    let needs_control = ACTION.is_match(question);
+    snap["elements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|el| !(needs_control && el["role"] == "statictext"))
+        .cloned()
+        .collect()
+}
+
 static POINT_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[point:([^|\]]+?)(?:\|([^\]]*))?\]\]").unwrap());
 
@@ -419,6 +433,20 @@ pub fn resolve_highlights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_request_targets_the_option_while_a_read_request_can_point_to_its_heading() {
+        let snap = json!({"elements":[
+            {"id":"E1","label":"Notifications","role":"statictext"},
+            {"id":"E2","label":"Mentions only","role":"radiobutton"},
+            {"id":"E3","label":"Preferences","role":"ui"}
+        ]});
+        let controls = guidance_elements(&snap, "What do I click to get only mentions?");
+        assert_eq!(controls.iter().map(|e| &e["id"]).collect::<Vec<_>>(), vec!["E2", "E3"]);
+        let (_, steps) = resolve_highlights("What do I click?", "Choose “Mentions only” under Notifications. [[point:E1]]", &controls, None, "Mail");
+        assert_eq!(steps[0]["id"], "E2");
+        assert_eq!(guidance_elements(&snap, "Where is the Notifications heading?").len(), 3);
+    }
 
     #[test]
     fn coordinates_need_actual_pixels_and_visible_ids_keep_their_order() {

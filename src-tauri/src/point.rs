@@ -337,7 +337,7 @@ fn answer_window(
     let snap = if selected.is_none() && crate::overlay::wants_guidance(question) {
         crate::overlay::one_time_elements(s,id)
     } else { Value::Null };
-    let elements=snap["elements"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let elements = crate::overlay::guidance_elements(&snap, question);
     let (instructions, mut input) = if let Some(text) = selected {
         (
             activity::SELECTION_INSTRUCTIONS,
@@ -377,7 +377,7 @@ fn answer_window(
         return Err(error);
     }
     read(false)?;
-    let (answer,mut highlights)=crate::overlay::resolve_highlights(question,&answer,elements,None,point["app"].as_str().unwrap_or(""));
+    let (answer,mut highlights)=crate::overlay::resolve_highlights(question,&answer,&elements,None,point["app"].as_str().unwrap_or(""));
     crate::overlay::present(s,&snap,&mut highlights);
     if !streamed {
         sink(&answer);

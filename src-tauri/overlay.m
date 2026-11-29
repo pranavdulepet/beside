@@ -99,11 +99,13 @@ static void collect_elements(
     CGRect windowFrame,
     int depth,
     int *budget,
-    NSMutableArray *out
+    NSMutableArray *out,
+    BOOL includeText
 ) {
-    if (!node || depth > 14 || --(*budget) < 0 || out.count >= 30) return;
+    NSUInteger limit = includeText ? 100 : 30;
+    if (!node || depth > 14 || --(*budget) < 0 || out.count >= limit) return;
     NSString *role = ax_clean(ax_attr(node, kAXRoleAttribute));
-    if (interactive_role(role)) {
+    if (interactive_role(role) || (includeText && [role isEqual:(id)kAXStaticTextRole])) {
         CGRect r = ax_bounds(node);
         if (r.size.width >= 10 && r.size.height >= 10 &&
             r.size.width <= windowFrame.size.width &&
@@ -133,8 +135,8 @@ static void collect_elements(
     NSArray *children = ax_attr(node, kAXChildrenAttribute);
     if (![children isKindOfClass:NSArray.class]) return;
     for (id child in children) {
-        if (*budget <= 0 || out.count >= 30) break;
-        collect_elements((__bridge AXUIElementRef)child, windowFrame, depth + 1, budget, out);
+        if (*budget <= 0 || out.count >= limit) break;
+        collect_elements((__bridge AXUIElementRef)child, windowFrame, depth + 1, budget, out, includeText);
     }
 }
 
@@ -216,6 +218,56 @@ static void run_vision_ocr_on_cgimage(CGImageRef image, CGRect frame, NSMutableA
     }
 }
 
+// A desktop-independent capture of an attached sheet can fit the parent window
+// into the sheet's bounds. Crop the named window in display coordinates so OCR
+// and the on-screen pointer describe the same pixels, even across displays.
+static void capture_guidance_window(SCWindow *target, NSArray<SCDisplay *> *displays,
+                                    CGRect frame, void (^completion)(CGImageRef)) {
+    CGFloat scale = MIN(1.5, 1800.0 / MAX(frame.size.width, frame.size.height));
+    size_t width = MAX(1, (size_t)ceil(frame.size.width * scale));
+    size_t height = MAX(1, (size_t)ceil(frame.size.height * scale));
+    CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+    CGContextRef canvas = CGBitmapContextCreate(NULL, width, height, 8, 0, color,
+                                               (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(color);
+    if (!canvas) { completion(NULL); return; }
+    CGContextScaleCTM(canvas, width / frame.size.width, height / frame.size.height);
+    dispatch_group_t group = dispatch_group_create();
+    NSObject *lock = [NSObject new];
+    __block BOOL drewWindow = NO;
+    for (SCDisplay *display in displays) {
+        CGRect part = CGRectIntersection(display.frame, frame);
+        if (CGRectIsEmpty(part)) continue;
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display includingWindows:@[target]];
+        SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+        cfg.sourceRect = CGRectOffset(part, -display.frame.origin.x, -display.frame.origin.y);
+        cfg.width = MAX(1, (size_t)ceil(part.size.width * scale));
+        cfg.height = MAX(1, (size_t)ceil(part.size.height * scale));
+        cfg.ignoreShadowsDisplay = YES;
+        cfg.showsCursor = NO;
+        if (@available(macOS 14.2, *)) cfg.includeChildWindows = NO;
+        dispatch_group_enter(group);
+        [SCScreenshotManager captureImageWithFilter:filter configuration:cfg
+                                  completionHandler:^(CGImageRef image, NSError *issue) {
+            if (image && !issue) {
+                CGRect dest = CGRectMake(part.origin.x - frame.origin.x, CGRectGetMaxY(frame) - CGRectGetMaxY(part),
+                                         part.size.width, part.size.height);
+                @synchronized (lock) {
+                    CGContextDrawImage(canvas, dest, image);
+                    drewWindow = YES;
+                }
+            }
+            dispatch_group_leave(group);
+        }];
+    }
+    dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CGImageRef image = drewWindow ? CGBitmapContextCreateImage(canvas) : NULL;
+        CGContextRelease(canvas);
+        completion(image);
+        if (image) CGImageRelease(image);
+    });
+}
+
 static NSString *collect_vision_elements(
     CGWindowID wid,
     pid_t pid,
@@ -240,23 +292,13 @@ static NSString *collect_vision_elements(
                 break;
             }
         }
-        if (!target) {
+        if (!target || CGRectIsEmpty(fallbackFrame) || !CGRectEqualToRect(target.frame, fallbackFrame)) {
             dispatch_semaphore_signal(done);
             return;
         }
-        CGRect frame = CGRectIsEmpty(target.frame) ? fallbackFrame : target.frame;
-        SCStreamConfiguration *cfg = [SCStreamConfiguration new];
-        cfg.ignoreShadowsSingleWindow = YES;
-        cfg.showsCursor = NO;
-        CGFloat scale = MIN(1.5, 1800.0 / MAX(1.0, MAX(frame.size.width, frame.size.height)));
-        cfg.width = MAX(1, (size_t)ceil(frame.size.width * scale));
-        cfg.height = MAX(1, (size_t)ceil(frame.size.height * scale));
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
-        [SCScreenshotManager captureImageWithFilter:filter
-                                      configuration:cfg
-                                  completionHandler:^(CGImageRef image, NSError *issue) {
-            if (image && !issue) {
-                run_vision_ocr_on_cgimage(image, frame, observed);
+        capture_guidance_window(target, content.displays, fallbackFrame, ^(CGImageRef image) {
+            if (image) {
+                run_vision_ocr_on_cgimage(image, fallbackFrame, observed);
                 CGImageRef visionImg = image;
                 CGImageRef scaled = NULL;
                 size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
@@ -281,11 +323,37 @@ static NSString *collect_vision_elements(
                 if (jpeg.length<=1600000) pixels=[jpeg base64EncodedStringWithOptions:0];
             }
             dispatch_semaphore_signal(done);
-        }];
+        });
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC))) return nil;
     [elements setArray:observed];
     return pixels;
+}
+
+// Attached sheets often have no AXWindowNumber. Only use their accessibility
+// tree to classify labels already seen inside the isolated sheet image.
+static void identify_sheet_controls(AXUIElementRef sheet, CGRect frame, NSMutableArray *elements) {
+    if (!CGRectEqualToRect(ax_bounds(sheet), frame)) return;
+    NSMutableArray *controls = [NSMutableArray array];
+    int budget = 300;
+    collect_elements(sheet, frame, 0, &budget, controls, YES);
+    if (!controls.count) return;
+    for (NSUInteger i = 0; i < elements.count; i++) {
+        NSDictionary *label = elements[i];
+        if (![label[@"role"] isEqual:@"ui"]) continue;
+        CGPoint center = CGPointMake([label[@"x"] doubleValue] + [label[@"w"] doubleValue] / 2,
+                                     [label[@"y"] doubleValue] + [label[@"h"] doubleValue] / 2);
+        for (NSDictionary *control in controls) {
+            CGRect box = CGRectMake([control[@"x"] doubleValue], [control[@"y"] doubleValue],
+                                    [control[@"w"] doubleValue], [control[@"h"] doubleValue]);
+            if (!CGRectContainsRect(frame, box) || !CGRectContainsPoint(box, center) ||
+                [label[@"label"] caseInsensitiveCompare:control[@"label"]] != NSOrderedSame) continue;
+            NSMutableDictionary *matched = [control mutableCopy];
+            matched[@"id"] = label[@"id"];
+            elements[i] = matched;
+            break;
+        }
+    }
 }
 
 extern BOOL beside_guidance_session(void);
@@ -357,6 +425,7 @@ char *beside_capture_front_elements(const char *settings) {
 
         NSMutableArray *elements = [NSMutableArray array];
 
+        id sheet = nil;
         // 1. Try Accessibility tree (enable AXManualAccessibility for Electron/Chromium apps).
         if (AXIsProcessTrusted()) {
             AXUIElementRef appRef = AXUIElementCreateApplication(pid);
@@ -371,9 +440,22 @@ char *beside_capture_front_elements(const char *settings) {
                 if (win) {
                     CGRect axFrame = ax_bounds((__bridge AXUIElementRef)win);
                     NSNumber *number=ax_attr((__bridge AXUIElementRef)win,CFSTR("AXWindowNumber"));
-                    if ([number isKindOfClass:NSNumber.class] && number.unsignedIntValue==wid && CGRectEqualToRect(axFrame,frame)) {
+                    if ([ax_attr((__bridge AXUIElementRef)win, kAXRoleAttribute) isEqual:(id)kAXSheetRole]
+                        && CGRectEqualToRect(axFrame, frame)) {
+                        sheet = win;
+                    } else if ([number isKindOfClass:NSNumber.class] && number.unsignedIntValue==wid && CGRectEqualToRect(axFrame,frame)) {
                         int budget=220;
-                        collect_elements((__bridge AXUIElementRef)win,frame,0,&budget,elements);
+                        collect_elements((__bridge AXUIElementRef)win,frame,0,&budget,elements,NO);
+                    } else {
+                        NSArray *candidates = ax_attr((__bridge AXUIElementRef)win, kAXChildrenAttribute);
+                        for (id child in candidates) {
+                            AXUIElementRef node = (__bridge AXUIElementRef)child;
+                            if ([ax_attr(node,kAXRoleAttribute) isEqual:(id)kAXSheetRole] &&
+                                CGRectEqualToRect(ax_bounds(node), frame)) {
+                                sheet = child;
+                                break;
+                            }
+                        }
                     }
                 }
                 CFRelease(appRef);
@@ -383,6 +465,7 @@ char *beside_capture_front_elements(const char *settings) {
         // 2. Augment with ScreenCaptureKit + Apple Vision OCR bounding boxes so Electron,
         //    web apps, Figma, Antigravity, and Safari controls always have pixel-exact boxes.
         NSString *pixels=collect_vision_elements(wid,pid,frame,elements);
+        if (sheet && pixels.length) identify_sheet_controls((__bridge AXUIElementRef)sheet, frame, elements);
 
         NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:@{
             @"app": appName, @"wid":@(wid), @"pid":@(pid),

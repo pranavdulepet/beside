@@ -2129,13 +2129,13 @@ fn respond(
         } else {
             json!({"elements": []})
         };
-        let elements = snap["elements"].as_array().cloned().unwrap_or_default();
+        let elements = crate::overlay::guidance_elements(&snap, question);
         let wants_point = wants_guidance && !elements.is_empty();
         // Keep the system prompt static so llama-server reuses its KV prompt cache across turns.
         let now_str = Local::now().format("%A, %B %-d, %Y (%-I:%M %p)").to_string();
         let mut system = String::from(COMPANION_SYSTEM);
         if wants_point {
-            system.push_str(" Use screen_elements (each has its visible label and region) to name the control and its location clearly in prose, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
+            system.push_str(" Name the visible button, option or field that performs the requested action. Use section headings only to describe its location. Use screen_elements to match its label and role, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
         }
         let mut payload = json!({
             "current_time": now_str,
@@ -2158,9 +2158,10 @@ fn respond(
                 .iter()
                 .map(|el| {
                     format!(
-                        "{}: {} ({})",
+                        "{}: {} ({} in {})",
                         el["id"].as_str().unwrap_or(""),
                         el["label"].as_str().unwrap_or(""),
+                        el["role"].as_str().unwrap_or("ui"),
                         el["region"].as_str().unwrap_or("window")
                     )
                 })
@@ -2321,7 +2322,7 @@ fn respond(
     } else {
         json!({"elements": []})
     };
-    let elements=snap["elements"].as_array().cloned().unwrap_or_default();
+    let elements = crate::overlay::guidance_elements(&snap, question);
     let wants_point = wants_guidance && !elements.is_empty();
     let now_str = Local::now().format("%A, %B %-d, %Y (%-I:%M %p)").to_string();
     let prev_q: String = a["previous"].as_str().unwrap_or("").chars().take(600).collect();
@@ -2353,9 +2354,10 @@ fn respond(
             .iter()
             .map(|el| {
                 format!(
-                    "{}: {} ({})",
+                    "{}: {} ({} in {})",
                     el["id"].as_str().unwrap_or(""),
                     el["label"].as_str().unwrap_or(""),
+                    el["role"].as_str().unwrap_or("ui"),
                     el["region"].as_str().unwrap_or("window")
                 )
             })
@@ -2373,7 +2375,7 @@ fn respond(
     }
 
     if wants_point {
-        system.push_str(" Use screen_elements (each has its visible label and region) to name the control and its location clearly in prose, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
+        system.push_str(" Name the visible button, option or field that performs the requested action. Use section headings only to describe its location. Use screen_elements to match its label and role, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
     }
     // An answer gets the primary passage's image only when the question calls for it.
     let image_preview = if wants_guidance && (!wants_point || visual) {crate::overlay::live_image(s,&snap).map(str::to_owned)} else if visual {
@@ -3662,7 +3664,7 @@ fn guide_answer(
     } else {
         json!({"elements":[]})
     };
-    let elements = snap["elements"].as_array().cloned().unwrap_or_default();
+    let elements = crate::overlay::guidance_elements(&snap, q);
     let has_window_frame = snap["window"].is_object();
     let wants_point = wants_guidance && (!elements.is_empty() || has_window_frame);
     let preference_query = format!("{} {}", q, line.chars().take(220).collect::<String>());
@@ -3673,7 +3675,7 @@ fn guide_answer(
         "remembered_notes":remembered,
         "personal_notes":memories.iter().chain(learned.iter()).take(5).map(|m|&m["text"]).collect::<Vec<_>>(),"public_sources":public,"history":history});
     if wants_point && !elements.is_empty() {
-        input["screen_elements"] = json!(elements.iter().map(|el| json!({"id": el["id"], "label": el["label"], "region": el["region"]})).collect::<Vec<_>>());
+        input["screen_elements"] = json!(elements.iter().map(|el| json!({"id": el["id"], "label": el["label"], "role": el["role"], "region": el["region"]})).collect::<Vec<_>>());
     }
     if !drafting && !list_read && a["ignoreScreen"] != true { workspace::attach(s, &mut input, q); }
     if list_read {
@@ -3710,7 +3712,7 @@ fn guide_answer(
     };
     let mut system_owned = system.to_owned();
     if wants_point {
-        system_owned.push_str(" To visually point at a UI control on screen, name the control by its visible label and region in plain prose and append [[point:<id>|<short 2-5 word cue>]] at the very end using an id from screen_elements, or [[point:x,y,w,h|<short cue>]] using window percentages (0-100) from the screenshot. Keep every id strictly inside [[point:...]] and never write an id in your prose.");
+        system_owned.push_str(" Point to the button, option or field that performs the requested action. Use section headings only to describe its location. Name the control by its visible label in plain prose and append [[point:<id>|<short 2-5 word cue>]] at the very end using an id from screen_elements, or [[point:x,y,w,h|<short cue>]] using window percentages (0-100) from the screenshot. Keep every id strictly inside [[point:...]] and never write an id in your prose.");
     }
     // This image belongs to the window captured for this gesture. Only attach pixels
     // when the question asks about visuals or OCR produced no readable text.
