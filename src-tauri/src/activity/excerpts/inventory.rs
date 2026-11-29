@@ -1,4 +1,7 @@
-use super::{count_subject, fact_lines, question_clause, sentences, topics};
+use super::{
+    asks_inventory, count_subject, counted_subject, fact_lines, question_clause, record_date,
+    sentences, topics, POSSESSION, QUALIFIED,
+};
 use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 
@@ -55,6 +58,18 @@ fn empty_clause(line: &str, subject: &HashSet<String>, personal_source: bool) ->
     })
 }
 
+pub(crate) fn direct_ownership(question: &str) -> bool {
+    static SCOPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bdo (?:i|we) (?:own|have)\b(.*)").unwrap());
+    static DERIVED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:left|remaining|to|until|before|between|as of)\b").unwrap()
+    });
+    asks_inventory(question)
+        && SCOPE
+            .captures(question_clause(question))
+            .is_some_and(|parts| !DERIVED.is_match(&parts[1]))
+}
+
 pub(crate) fn claims_zero(question: &str, text: &str) -> bool {
     let subject = count_subject(question_clause(question));
     text.lines()
@@ -70,20 +85,44 @@ pub(crate) fn evidence_of_zero<'a>(
     if subject.is_empty() {
         return false;
     }
-    evidence.into_iter().any(|body| {
+    // Resolve entries within each document first. Multiple documents with
+    // opposing undated counts cannot establish an empty inventory.
+    let mut latest_by_source = Vec::new();
+    for body in evidence {
+        let mut latest = None;
         let mut previous_named_subject = false;
-        fact_lines(body, question).any(|(line, _)| {
+        for (line, heading) in fact_lines(body, question) {
             let named = !topics(line).is_disjoint(&subject);
             let related = named || previous_named_subject;
             previous_named_subject = named;
-            related
+            let empty = related
                 && !NONASSERTION.is_match(line)
                 && (empty_clause(line, &subject, true)
                     || DISPOSAL.captures(line).is_some_and(|parts| {
                         parts.name("them").is_some()
                             || count_follows(&line[parts.get(0).unwrap().end()..], &subject)
-                    }))
-        })
+                    }));
+            let positive = !empty
+                && !QUALIFIED.is_match(line)
+                && counted_subject(line, &subject)
+                    .is_some_and(|at| POSSESSION.is_match(&line[..at]));
+            if !empty && !positive {
+                continue;
+            }
+            let date = record_date(line).or_else(|| heading.and_then(record_date));
+            if latest.is_none_or(|(prior, _): (Option<chrono::NaiveDate>, bool)| {
+                prior.zip(date).is_none_or(|(old, new)| new >= old)
+            }) {
+                latest = Some((date, empty));
+            }
+        }
+        latest_by_source.extend(latest);
+    }
+    latest_by_source.iter().any(|&(date, empty)| {
+        empty
+            && latest_by_source.iter().all(|&(other, also_empty)| {
+                also_empty || date.zip(other).is_some_and(|(ours, theirs)| ours > theirs)
+            })
     })
 }
 
@@ -177,6 +216,46 @@ mod tests {
         ] {
             assert!(evidence_of_zero(Q, [text]), "{text}");
         }
+    }
+
+    #[test]
+    fn derived_remainders_can_reach_zero_without_a_literal_zero_record() {
+        assert!(asks_inventory("How many pages do I have left to read?"));
+        for q in [
+            "How many pages do I have left to read?",
+            "How many stops do we have to go?",
+            "How many days do I have until my holiday?",
+        ] {
+            assert!(!direct_ownership(q), "{q}");
+        }
+        assert!(direct_ownership("How many left-handed guitars do I own?"));
+        assert!(direct_ownership(
+            "How many pre-1920 coins do I have in my collection?"
+        ));
+    }
+
+    #[test]
+    fn earlier_zero_cannot_validate_an_empty_inventory_after_a_later_count() {
+        assert!(!evidence_of_zero(
+            Q,
+            ["I own zero binoculars. I now own three binoculars."]
+        ));
+        assert!(evidence_of_zero(
+            Q,
+            ["I own three binoculars. I sold my last binoculars."]
+        ));
+        assert!(!evidence_of_zero(Q, ["Date: 2025-03-01\nI own three binoculars.\nDate: 2025-01-01\nI own zero binoculars."]));
+        assert!(!evidence_of_zero(
+            Q,
+            ["I own zero binoculars.", "I own three binoculars."]
+        ));
+        assert!(evidence_of_zero(
+            Q,
+            [
+                "Date: 2025-03-01\nI own zero binoculars.",
+                "Date: 2025-01-01\nI own three binoculars."
+            ]
+        ));
     }
 
     #[test]

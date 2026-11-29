@@ -637,7 +637,7 @@ pub(crate) fn infer_step_for_window(
         system_with_count = format!("{system}{}", activity::inventory::INSTRUCTION);
         system_with_count.as_str()
     } else { system };
-    if !inventory || ["history", "recent_turns"].iter().any(|key| input[*key].as_array().is_some_and(|v| !v.is_empty())) {
+    if !inventory || !activity::inventory::direct_ownership(question) || ["history", "recent_turns"].iter().any(|key| input[*key].as_array().is_some_and(|v| !v.is_empty())) {
         return infer_step_unchecked(s, system, run, tool_turns, input, opts, tools, window, sink);
     }
     let mut stream = activity::inventory::CountStream::default();
