@@ -28,7 +28,7 @@ Open **What Beside knows → Sources** to turn each source on or off:
 
 ## Where your data lives
 
-Your notebook lives in `~/Beside`. You can open it in Finder from Settings, export a copy, or move it to the Trash anytime.
+New notebooks live in `~/Beside`. Upgrades reopen your existing notebook in its original folder. Settings lets you open it in Finder, export a copy, or move it to the Trash. If both notebooks exist, you can switch between them there.
 
 - **Encrypted database (`.beside/moments.db`):** Stores floating chats, saved screen passages, imports, and search indexes. Its key lives in your macOS Keychain.
 - **Plain Markdown (`desk/` and `scroll/`):** Stores notebook chats, preferences, relationships, dated memories, and reusable skills so you can read or edit them in any text editor.

@@ -9,7 +9,7 @@ Beside is a personal assistant for any app on your Mac. Press **⌥⇧Space** to
 - **Finds what you closed.** Searches recent screens, Apple Notes, Mail exports, and folders you choose so you don’t hunt for something you read earlier.
 - **Helps in any app.** Tap **⌥⇧Space** to type, hold it to speak, ask where to click on screen for step-by-step pointers, or listen to a reply aloud.
 - **Steps in quietly.** Shows a small menu bar dot when a matching note, error, reply draft, or upcoming meeting comes up during a pause in typing, and backs off when you dismiss it.
-- **Private by default.** Runs locally on Apple silicon with an encrypted notebook and one-click forgetting. If you opt into a cloud model, you can mask personal details or use confidential compute.
+- **Private by default.** Runs locally on Apple silicon. Screen history and floating chats are encrypted, and you can forget a source. Optional cloud models support masked sharing or confidential compute.
 - **Context you own.** Turns your corrections into plain Markdown files on your Mac and lets you share chosen sections with tools like ChatGPT Work mode, Claude Code, Claude Desktop, and Cursor.
 
 ## Try Beside
@@ -27,6 +27,6 @@ Beside is a personal assistant for any app on your Mac. Press **⌥⇧Space** to
 - Check a line in TextEdit against two saved notes, read both passages, and update the sentence. [Writing](https://pranavdulepet.github.io/beside/#writing)
 - At airline checkout, Beside checks your packing list and arrival weather before telling you to skip the £41.49 extra bag. [Flight](https://pranavdulepet.github.io/beside/#flight)
 - Ask where to turn on Reduce motion in System Settings. Beside points to Accessibility, then Motion, then the Reduce motion switch. [Guidance](https://pranavdulepet.github.io/beside/#guidance)
-- Let ChatGPT read just your travel and writing preferences to plan a 3-day Lisbon work trip. Personal notes stay private and every read is logged. [Agents](https://pranavdulepet.github.io/beside/#agents)
+- Let ChatGPT Work mode read your shared travel and writing preferences to plan a three-day Lisbon trip, then check the read receipt in Beside. [Agents](https://pranavdulepet.github.io/beside/#agents)
 
 [User guide](docs/guide.md) · [Walkthroughs](docs/walkthroughs.md) · [How it works](docs/architecture.md) · [Privacy & storage](docs/guide.md#where-your-data-lives) · [Security](SECURITY.md) · [Build from source](docs/development.md) · [Contribute](CONTRIBUTING.md) · [License](LICENSE) · [Credits](licenses/)
