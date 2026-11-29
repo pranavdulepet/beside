@@ -13,7 +13,9 @@ Forgetting a screen or removing an import clears its tracked passages and quotes
 - **Models.** Automatic learning uses an on-device model. If none is ready, learning waits. A conversation or notebook reading you start can use your chosen cloud provider. If you connect a local server, you control how it handles requests.
 - **Cloud answers.** The floating assistant can send your question, eligible memories and permitted screen content. Imported Notes and Mail, Messages drafts and folder contents stay out of that route. Personal text visible on an allowed screen can still be sent. Optional masking replaces recognized identifiers. The provider sees the surrounding text. Beside verifies the Tinfoil router’s attestation before sending a prompt. [Sharing controls](docs/guide.md#models-web-search-and-cloud-sharing)
 - **Other services.** Public search sends query terms and can fetch a public result URL. Weather lookups send rounded airport coordinates. Model downloads and catalog checks contact their publishers. Beside verifies recommended downloads against pinned hashes.
-- **Connected agents.** Each agent uses a revocable credential on a local socket or authenticated loopback connection. You choose its access. Beside logs reads. The receiving app controls what happens to its copy. [Agent access](docs/architecture.md#storage-forgetting-and-sharing)
+- **App update notices.** Beside makes an unauthenticated request to GitHub's public release metadata at startup and every 12 hours. The request carries no notebook data or account identifier. Choosing the menu item opens the official Mac download in your browser. You replace the app yourself.
+
+**Connected agents.** Each agent uses a revocable credential on a local socket or authenticated loopback connection. You choose its access. Beside logs reads. The receiving app controls what happens to its copy. [Agent access](docs/architecture.md#storage-forgetting-and-sharing)
 
 ## Checks and limits
 

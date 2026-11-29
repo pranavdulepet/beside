@@ -39,6 +39,7 @@ mod sources;
 mod store;
 mod notebook_location;
 mod transport;
+mod updates;
 mod web_search;
 mod weights;
 use std::sync::{
@@ -445,6 +446,7 @@ fn run() -> Res<()> {
             let show_item = MenuItem::with_id(app, "open", "Open notebook", true, None::<&str>)?;
             let fresh = MenuItem::with_id(app, "fresh", "New notebook chat", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Beside", true, None::<&str>)?;
+            let update = MenuItem::with_id(app, "update", "Update available…", true, None::<&str>)?;
             let ask = MenuItem::with_id(
                 app,
                 "askactivity",
@@ -544,10 +546,16 @@ fn run() -> Res<()> {
                     }
                     "open" => show(app),
                     "fresh" => fresh_sheet(app),
+                    "update" => {
+                        let _ = std::process::Command::new("/usr/bin/open")
+                            .arg(updates::DOWNLOAD)
+                            .spawn();
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
                 .build(app)?;
+            updates::watch(menu.clone(), update);
             s.set(
                 "globalShortcutReady",
                 &serde_json::json!(app.global_shortcut().register("Alt+Space").is_ok()),

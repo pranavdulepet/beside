@@ -318,6 +318,7 @@ fn execute_one(
             if for_cloud {
                 brain::cloud_passages(&activity::config(s).unwrap_or_default(), &mut hits);
             }
+            let evidence_query = if activity::quantity_question(question) { question } else { query };
             let passages: Vec<Value> = hits
                 .iter()
                 .take(4)
@@ -328,7 +329,7 @@ fn execute_one(
                         "source":h["source"], "id":h["id"],
                         "app": h["label"],
                         "title": h["title"],
-                        "text": activity::model_passage(h["body"].as_str().unwrap_or(""), query, if i < 2 {650} else {320})
+                        "text": activity::model_passage(h["body"].as_str().unwrap_or(""), evidence_query, if i < 2 {650} else {320})
                     })
                 })
                 .collect();

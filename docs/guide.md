@@ -9,6 +9,12 @@ Download **Beside-macOS.zip**, unzip it, drag **Beside** into **Applications**, 
 1. **Choose a model.** Beside suggests a local model based on your Mac’s memory, starting at 8 GB. You can also sign in with ChatGPT, enter a provider API key for Claude or Gemini, or use an existing local model.
 2. **Choose screen access.** Pick **Turn on screen memory** to remember work across windows, **Only when I ask** for a one-time look when you press the shortcut, or **Keep it off**. A one-time look stays in memory for up to ten minutes. Your question, answer and quoted line can still appear in the chat. You can change or pause screen access in **Sources** or the menu bar.
 
+## Updating Beside
+
+Starting in 1.4.24, Beside checks GitHub for new releases when it opens and every 12 hours while it runs. If a newer Mac release is ready, open the Beside menu-bar icon and choose **Beside [version] available…** to open the official ZIP download. Quit Beside, unzip the download, replace the app in the same Applications folder, and reopen it. Your existing notebook opens from its original folder. [Latest download](https://github.com/pranavdulepet/beside/releases/latest/download/Beside-macOS.zip)
+
+On an older build, use the download link for your first upgrade to 1.4.24. macOS can ask you to approve a new community-signed build under **System Settings → Privacy & Security**.
+
 ## Asking from any app
 
 - **Type or speak:** Point at the line or window you’re asking about. Tap **⌥⇧Space** to type, or hold it to speak. Press **Esc** to dismiss.

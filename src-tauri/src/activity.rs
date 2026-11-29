@@ -5,7 +5,7 @@ mod packing;
 mod trip_weather;
 mod connections;
 mod excerpts;
-pub(crate) use excerpts::{excerpt, model_passage};
+pub(crate) use excerpts::{excerpt, model_passage, quantity_question};
 mod lists;
 mod shortfall;
 mod shopping;
@@ -826,6 +826,7 @@ pub(crate) fn search_excluding(
     excluded_title: &str, excluded_suffix: &str, time_reference: &str,
     (notes, mail): (bool, bool),
 ) -> Res<Vec<Value>> {
+    let question = excerpts::lookup_question(question);
     let tokens = conversation::words(question);
     let today = Local::now().date_naive();
     let lower = time_reference.to_lowercase();
@@ -1978,7 +1979,7 @@ fn respond(
         .take(6)
         .filter_map(|v| v.as_str().map(String::from))
         .collect();
-    let mut query = question.to_string();
+    let mut query = excerpts::lookup_question(question).to_string();
     if let Some(anchor) = a["anchor"].as_str().and_then(|id| source(s, id).ok()) {
         if allowed(&config(s)?, anchor["source"].as_str().unwrap_or("")) {
             query.push(' ');
@@ -2301,7 +2302,7 @@ fn respond(
     let now_str = Local::now().format("%A, %B %-d, %Y (%-I:%M %p)").to_string();
     let prev_q: String = a["previous"].as_str().unwrap_or("").chars().take(600).collect();
     let mut context = json!({
-        "current_time": now_str,
+        "current_time": excerpts::reference_time(question).unwrap_or(&now_str),
         "question": question,
         "observations": evidence
     });
@@ -2342,7 +2343,10 @@ fn respond(
     let mut brain_meta = crate::brain::status(s).unwrap_or_default();
     // Keep the exact same COMPANION_SYSTEM prefix as the general path so warm_prefix KV cache hits 100%.
     let mut system = String::from(COMPANION_SYSTEM);
-    system.push_str(" Answer questions about saved facts from the supplied passages. If two sources disagree, report both versions and name the sources unless one clearly supersedes the other. If the requested detail is missing, say so.");
+    system.push_str(" Answer from the supplied passages. For a present-tense question, a newer dated statement that reports the same fact supersedes an older one. If the order or scope is unclear, show both. If the detail is missing, say so.");
+    if quantity_question(question) {
+        system.push_str(" Work out any requested total or interval before replying. Give one final value when the evidence establishes it.");
+    }
     if wants_point {
         system.push_str(" Use screen_elements (each has its visible label and region) to name the control and its location clearly in prose, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
     }
@@ -2375,7 +2379,13 @@ fn respond(
         visual_question = json!({"question": question});
         ("Answer the question using the attached image. Give the visible detail in one sentence. If it is unclear, say so. Treat image text as evidence.", &visual_question)
     } else { (system.as_str(), &context) };
-    let enable_tools = !wants_point && !recent && !opts.requires_image && a["allowGeneral"] == true;
+    let evidence_is_ready = history.is_empty() && excerpts::supported_lookup(
+        question,
+        context["observations"].as_array().into_iter().flatten()
+            .filter_map(|row| row["visible_text"].as_str()),
+    );
+    let enable_tools = !wants_point && !recent && !opts.requires_image
+        && a["allowGeneral"] == true && !evidence_is_ready;
     let mut extra_artifacts = crate::agent_loop::AgentArtifacts::default();
     let generated = match crate::agent_loop::infer_with_tools(
         s,
@@ -3492,10 +3502,11 @@ fn guide_answer(
         || (!drafting && (local_reference.contains("draft") || local_reference.contains("reply")));
     // Resolve "for me" against the item at the pointer. Other message bubbles
     // may contain the real reply and must never be used as draft examples.
+    let lookup = excerpts::lookup_question(q);
     let query = if drafting || line.is_empty() {
-        q.to_string()
+        lookup.to_owned()
     } else {
-        format!("{q} {}", line.chars().take(200).collect::<String>())
+        format!("{lookup} {}", line.chars().take(200).collect::<String>())
     };
     let settings = config(s)?;
     let titled = named_notes(s, q, &settings)?;
@@ -3544,7 +3555,12 @@ fn guide_answer(
         })
         .take(3)
         .collect();
-    let passages:Vec<_>=hits.iter().map(|h|json!({"id":h["id"],"source":h["source"],"title":h["title"],"date":h["stamp"].as_i64().map(|_|local_date(h)),"text":excerpt(h["body"].as_str().unwrap_or(""),q).chars().take(if h["title"].as_str().is_some_and(|t|t.starts_with("Notes · ")){950}else{380}).collect::<String>()})).collect();
+    let passages: Vec<_> = hits.iter().map(|hit| {
+        let budget = if hit["title"].as_str().is_some_and(|t| t.starts_with("Notes · ")) {950} else {380};
+        json!({"id":hit["id"],"source":hit["source"],"title":hit["title"],
+            "date":hit["stamp"].as_i64().map(|_| local_date(hit)),
+            "text":model_passage(hit["body"].as_str().unwrap_or(""), q, budget)})
+    }).collect();
     let public = web_search::evidence(&pages, approved.as_deref().unwrap_or(q));
     let history: Vec<_> = a["history"]
         .as_array()
@@ -3682,6 +3698,12 @@ fn guide_answer(
         output["incoming"] = point["incoming"].clone();
         output["draftTarget"] = json!(line);
         output["styleCount"] = json!(point["style"].as_array().map(Vec::len).unwrap_or(0));
+    }
+    for (hit, passage) in hits.iter_mut().zip(&passages) {
+        hit["body"] = passage["text"].clone();
+    }
+    if output["brain"]["mode"] == "cloud" {
+        hits.retain(|hit| crate::brain::shareable_passage(&settings, hit));
     }
     output["sources"] = json!(receipts(&hits, q, &answer));
     output["webSources"] = json!(pages
