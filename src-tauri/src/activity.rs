@@ -2345,7 +2345,7 @@ fn respond(
     let mut system = String::from(COMPANION_SYSTEM);
     system.push_str(" Answer from the supplied passages. For a present-tense question, a newer dated statement that reports the same fact supersedes an older one. If the order or scope is unclear, show both. If the detail is missing, say so.");
     if quantity_question(question) {
-        system.push_str(" Work out any requested total or interval before replying. Give one final value when the evidence establishes it.");
+        system.push_str(" Work out any requested total or interval before replying. Count each occurrence of a repeating activity separately. Give one final value when the evidence establishes it.");
     }
     if wants_point {
         system.push_str(" Use screen_elements (each has its visible label and region) to name the control and its location clearly in prose, and append [[point:<id>|<short 2-5 word cue>]] at the very end using its id from screen_elements. Keep every id strictly inside [[point:...]] and never write an id in your prose. Never assume a toggle or checkbox is already on or off—always point to the matching control so the user can see and click it. For a walkthrough, append one tag per visible step in order.");
