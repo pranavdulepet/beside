@@ -91,4 +91,4 @@ To time the floating assistant’s backend from question submission through the 
 python3 scripts/eval-companion.py --model /path/to/Inkling.gguf
 ```
 
-The performance report gives the hardware and timing boundaries. The 1.4.23 archive contains individual Inkling replies, grades and commands for the six workshop and 14 long-history cases. The 1.4.20 archive also includes the LongMemEval-S and BGE ranking comparisons and proactive cases. [Performance report](performance.md) · [1.4.23 answer evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-answer-evaluation.zip) · [1.4.20 retrieval and answer evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip)
+The evaluation includes the answers, individual grades and commands for replaying each comparison. [Performance report](performance.md) · [Answers and timings](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-answer-evaluation.zip) · [Comparison data and runners](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-evaluation-comparisons.zip)

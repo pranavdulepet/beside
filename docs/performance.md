@@ -1,31 +1,36 @@
 # Beside performance
 
-In Beside 1.4.23, Inkling found a detail in one saved note and finished a cited answer in **11.2 seconds**. It answered **10 of 14** questions about long conversation histories correctly, with a median of **17.7 seconds** to a finished answer. These runs used an Apple M4 Pro with 48 GB of unified memory, macOS 26.5.2 and the 11.7 GB Inkling 2 Mini model. [Download the answers, timings and grades](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-answer-evaluation.zip)
-
-## How long does an answer take?
-
-| Local workload on 1.4.23 | First words | Finished answer |
-| --- | ---: | ---: |
-| One workshop handover note | 10.6 s | 11.2 s |
-| All six workshop cases, including the note above | 2.4–26.3 s | 5.5–28.5 s |
-| 14 questions over saved conversation histories, fresh notebook and model process per question | 13.8 s median | 17.7 s median |
-
-The timer started when the floating assistant’s backend received the question. It includes finding the evidence and generating the reply. Opening the sheet, capturing the screen, typing and drawing the answer are outside the measurement. The workshop cases ran in sequence with prepared sources. On the fresh histories, first words ranged from 1.8 to 44.9 seconds. The 8 GB and 16 GB setup recommendations use different models. Their answer times have yet to be measured.
-
-The same tests on 1.4.20 produced 5.2 seconds for the single note and 35.6 seconds at the median for the long histories. Each version ran once on the same Mac. [Earlier measurements](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip)
-
-A saved screen has a separate shortcut to its evidence. In the 1.4.23 browser test, the first exact quote appeared **0.40 seconds** after clicking Ask on the release Mac and **1.20 seconds** on GitHub’s virtual Mac. The corresponding full answers arrived within 2.9 and 13.1 seconds. Each figure comes from one run on that machine. [Screen recall test](../tests/notebook.spec.ts) · [Hosted timing log](https://github.com/pranavdulepet/beside/actions/runs/46226190788/job/141231708934)
+Beside does best when a saved source contains the detail you need. It can find the right conversation and still miss a total or a date. We tested Beside 1.4.23 with local Inkling 2 Mini (11.7 GB) on a 48 GB M4 Pro running macOS 26.5.2.
 
 ## How often did it get the answer right?
 
-- **Everyday lookup.** All six workshop cases passed their checks using a saved note, mail, screen text or a combination. When two notes named different trays, Inkling reported both numbers. When the records omitted the keyholder, it said so. These six cases use constructed records.
-- **Long histories.** The same 14 LongMemEval-S questions scored **10/14 on 1.4.23** and **9/14 on 1.4.20**. On 1.4.23, Inkling used a newer note to recognize a weekly appointment, calculated a $5 store discount and correctly declined both questions that lacked evidence. It missed the total number of bikes and the interval between two events. A visible citation pointed to a labeled supporting conversation on **9 of the 12** answerable questions. Codex graded the replies against the dataset authors’ answers and preference criteria. The questions were selected for the earlier release and reused for this regression check.
-- **Proactive help (1.4.20).** Four of five relevant screen examples surfaced the intended note. The missed example was a pantry note. All five unrelated screens stayed quiet. This test starts with captured text and measures which suggestion Beside selects. It doesn’t measure how often the dot interrupts someone during a workday.
+We asked the same 14 public LongMemEval questions twice. Only the notebook contents changed.
 
-## How well did search rank the evidence?
+| What we scored | With saved conversations | Empty notebook |
+| --- | ---: | ---: |
+| Answered correctly when the history contained the answer | 8 of 12 | 0 of 12 |
+| Correctly said the information was missing | 2 of 2 | 2 of 2 |
 
-The following ranking results come from 1.4.20. On **470 answerable LongMemEval-S questions**, Beside returned *every* supporting conversation in the first five results **404** times. SQLite keyword search (BM25) did so **400** times on the same histories. For questions requiring several conversations, Beside found all of them on **88 of 121**. This test ran immediately after import, before vector indexing or answer generation.
+With the history, Inkling used a newer note to recognize a weekly appointment and combined two records to calculate a $5 discount. It missed the total number of bikes even though it cited a relevant conversation. For a count or a timeline, open the cited passage and check the arithmetic. Codex graded these 14 replies in each run against the dataset authors’ answers and preference criteria.
 
-On **SciFact** (5,183 documents, 300 judged queries), ranking quality in the first five results, measured by nDCG@5, was **0.6602** for SQLite BM25, **0.6771** for Beside before vector indexing, **0.6789** for Beside with EmbeddingGemma and **0.6853** for BGE small English v1.5. Higher scores put more relevant documents nearer the top. Finding the right document and answering correctly are scored separately.
+Beside passed all six workshop checks. It found the right tray in Notes, Mail and screen text, flagged two records that disagreed, and said when nobody was named as the keyholder.
 
-The release archive includes the questions’ IDs, rankings, full generated replies, grades, timings and runners. [Download the evaluation](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.20/Beside-retrieval-evaluation.zip) · [Reproduce the checks](development.md#evaluate-retrieval)
+For proactive help, Beside offered the right note on four of five relevant screens and stayed quiet on all five unrelated screens. It missed a pantry note. This checks the match once text has been captured.
+
+## How long does an answer take?
+
+| What you ask for | What we measured |
+| --- | --- |
+| An exact line from a saved screen | The quote appeared 0.40–0.55 seconds after clicking Ask in three runs. |
+| A detail from one saved note | First words in 10.6 seconds. Finished answer in 11.2 seconds. |
+| A question about a long history | Median of 13.8 seconds to first words and 17.7 seconds to finish. The slowest of 14 answers took 55.9 seconds. |
+
+The quote timing includes drawing it on screen. Answer timings start when the backend receives the question. Each long-history question started with a fresh notebook and model process. The 8 GB and 16 GB Mac configurations use different models and have no published timings.
+
+## Does search beat plain keyword matching?
+
+On 470 memory questions, Beside found **all** supporting conversations in its first five results **404 times**. SQLite keyword search (BM25) did so **400 times** on the same histories. That’s four extra wins and 466 ties. When a question needed several conversations, Beside still missed at least one on 33 of 121 questions.
+
+On SciFact, the task was to put a relevant research paper first among 5,183 documents. Keyword search did that on **167 of 300** claims. Beside did it on **177** immediately after import and **178** with the optional EmbeddingGemma index. A separate BGE small English search model reached **182**. On this collection, adding EmbeddingGemma gained one first-place hit over Beside’s immediate search.
+
+[Answers and timings](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-answer-evaluation.zip) · [Comparison data and scoring](https://github.com/pranavdulepet/beside/releases/download/mac-1.4.23/Beside-evaluation-comparisons.zip) · [Run the checks](development.md#evaluate-retrieval)

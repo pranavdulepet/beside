@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Beside</title>
+<script>
+  // Keep bookmarks to the former guides working after moving them to GitHub.
+  const match = /^\/beside\/docs\/(architecture|development|guide|performance|security|walkthroughs)\.html$/.exec(location.pathname);
+  if (match) {
+    const file = match[1] === 'security' ? 'SECURITY.md' : 'docs/' + match[1] + '.md';
+    location.replace('https://github.com/pranavdulepet/beside/blob/main/' + file + location.hash);
+  }
+</script>
+<p>Page not found. <a href="/beside/">Back to Beside</a> · <a href="https://github.com/pranavdulepet/beside">GitHub</a></p>
+</html>
