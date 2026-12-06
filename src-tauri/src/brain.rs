@@ -962,7 +962,7 @@ fn infer_local(
                     .map(|answer| (answer, true));
             }
         } else if (model["runtime"] == "Ollama" && models::vision(model))
-            || matches!(model["runtime"].as_str(), Some("MLX" | "LM Studio"))
+            || matches!(model["runtime"].as_str(), Some("Imperius" | "MLX" | "LM Studio"))
         {
             return models::photo_reply(
                 model,

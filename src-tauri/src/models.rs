@@ -4,6 +4,7 @@ use std::time::Duration;
 const OLLAMA: &str = "http://127.0.0.1:11434";
 #[cfg(test)]
 thread_local! { pub(crate) static OLLAMA_TEST_PORT: std::cell::Cell<Option<u16>> = const {std::cell::Cell::new(None)}; }
+const IMPERIUS: &str = "http://127.0.0.1:43111";
 const STUDIO: &str = "http://127.0.0.1:1234";
 const MLX: &str = "http://127.0.0.1:8080";
 fn agent(t: u64) -> &'static ureq::Agent {
@@ -30,7 +31,7 @@ fn local_name(name: &str) -> bool {
 }
 
 pub(crate) fn on_device(model: &Value) -> bool {
-    matches!(model["runtime"].as_str(), Some("Beside" | "Ollama" | "LM Studio" | "MLX"))
+    matches!(model["runtime"].as_str(), Some("Beside" | "Imperius" | "Ollama" | "LM Studio" | "MLX"))
         && model["name"].as_str().is_some_and(local_name)
         && !model["remote_host"].is_string() && !model["remote_model"].is_string()
 }
@@ -38,6 +39,7 @@ pub(crate) fn on_device(model: &Value) -> bool {
 pub fn inventory() -> Vec<Value> {
     let mut out = vec![];
     for (kind, base, url, field, name) in [
+        ("Imperius", IMPERIUS, "/v1/models", "data", "id"),
         ("Ollama", OLLAMA, "/api/tags", "models", "name"),
         ("LM Studio", STUDIO, "/v1/models", "data", "id"),
         ("MLX", MLX, "/v1/models", "data", "id"),
@@ -124,6 +126,10 @@ pub(crate) fn infer_messages(
     #[cfg(not(test))]
     let ollama = OLLAMA;
     let (url, mut body) = match config["runtime"].as_str() {
+        Some("Imperius") => (
+            format!("{IMPERIUS}/v1/chat/completions"),
+            json!({"model":name,"messages":messages,"temperature":0,"max_tokens":limit}),
+        ),
         Some("Ollama") => (
             format!("{ollama}/api/chat"),
             json!({"model":name,"stream":false,"think":false,"keep_alive":"15m","messages":messages,"options":{"temperature":0,"num_predict":limit,"num_ctx":16384}}),
@@ -340,6 +346,45 @@ mod streaming {
         );
         assert!(consume_chat(huge.as_bytes(), false, 10, &mut |_| {}).is_err());
     }
+
+    #[test]
+    fn imperius_local_swarm_is_recognized_as_on_device() {
+        assert!(on_device(&json!({"runtime": "Imperius", "name": "imperius-local-pisa"})));
+        assert!(on_device(&json!({"runtime": "Imperius", "name": "imperius-local-apex"})));
+        assert!(!on_device(&json!({"runtime": "Imperius", "name": "gpt-4:cloud"})));
+    }
+
+    #[test]
+    #[ignore = "Requires live Imperius local proxy on 127.0.0.1:43111"]
+    fn imperius_live_e2e_sse_streaming_from_beside() {
+        let inv = inventory();
+        assert!(
+            inv.iter().any(|m| m["runtime"] == "Imperius" && m["name"] == "imperius-local-pisa"),
+            "Imperius runtime not discovered in Beside inventory: {inv:?}"
+        );
+        let cfg = json!({"runtime": "Imperius", "name": "imperius-local-pisa"});
+        let mut chunks = Vec::new();
+        let prompt = concat!(
+            "Beside Notebook Context (100% local on Mac):\n",
+            "1. [Launch Checklist - Draft]: Customer invites scheduled for Friday Dec 11.\n",
+            "2. [Lantern Meeting Note - Dec 4]: Team agreed to move customer invites from Friday Dec 11 to Monday Dec 14 at 10:00 AM PT after QA review.\n",
+            "3. [Investor Email from Elena]: 'Hey, are customer invites still going out Friday? Need to align our tweet.'\n\n",
+            "Task: Identify the date conflict with exact citations, and draft a concise 2-sentence reply to Elena."
+        );
+        let reply = infer_messages(
+            &cfg,
+            "You are Beside, an on-device personal assistant for Mac. Answer accurately using only the provided local notes.",
+            &[],
+            prompt,
+            280,
+            None,
+            Some(&mut |delta: &str| chunks.push(delta.to_owned())),
+        )
+        .expect("Beside -> Imperius live SSE streaming failed");
+        println!("=== BESIDE RUST -> IMPERIUS LIVE SSE REPLY ({} chunks) ===\n{}\n=== END ===", chunks.len(), reply);
+        assert!(!chunks.is_empty(), "expected streaming SSE deltas from Imperius");
+        assert!(reply.contains("Monday") || reply.contains("Dec 14"), "expected resolved Monday Dec 14 date in reply: {reply}");
+    }
 }
 
 pub fn vision(model: &Value) -> bool {
@@ -362,8 +407,12 @@ pub fn photo_reply(
     photos: &[Value],
     sink: Option<&mut dyn FnMut(&str)>,
 ) -> Res<String> {
-    if matches!(model["runtime"].as_str(), Some("MLX" | "LM Studio")) {
-        let base = if model["runtime"] == "MLX" { MLX } else { STUDIO };
+    if matches!(model["runtime"].as_str(), Some("Imperius" | "MLX" | "LM Studio")) {
+        let base = match model["runtime"].as_str() {
+            Some("Imperius") => IMPERIUS,
+            Some("MLX") => MLX,
+            _ => STUDIO,
+        };
         let mut content = vec![json!({"type":"text","text":input.to_string()})];
         for photo in photos.iter().filter_map(Value::as_str) {
             content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{photo}")}}));

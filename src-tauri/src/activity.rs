@@ -140,7 +140,7 @@ pub fn settings(s: &Store) -> Res<Value> {
     v["journalError"] = s.get("journalError")?;
     let primary = s.get("model")?;
     v["localModel"] =
-        if ["Beside", "Ollama", "LM Studio"].contains(&primary["runtime"].as_str().unwrap_or("")) {
+        if ["Beside", "Imperius", "Ollama", "LM Studio", "MLX"].contains(&primary["runtime"].as_str().unwrap_or("")) {
             primary
         } else {
             s.get("previousLocalModel")?

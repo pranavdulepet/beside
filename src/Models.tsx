@@ -210,7 +210,35 @@ export function Models({
         </div>
       )}
 
-      {externalModels.filter(m => current === m.name).map(m => (
+      {externalModels
+        .filter(m => m.runtime === 'Imperius' && (m.name === 'imperius-local-pisa' || m.name === 'imperius-local-apex' || current === m.name))
+        .map(m => {
+          const active = current === m.name;
+          return (
+            <div className="row" key={`${m.runtime}:${m.name}`}>
+              <span className="model-meta">
+                <span className="perm-name">
+                  {m.name === 'imperius-local-pisa' ? 'Imperius Local Swarm (PISA-E)' : m.name === 'imperius-local-apex' ? 'Imperius Local Apex' : m.name}
+                </span>
+                <small>via Imperius · Multi-family local router · 100% on-device</small>
+              </span>
+              {active ? (
+                <span className="perm-badge granted">✓ Active</span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  disabled={!!working}
+                  onClick={() => void selectModel('model', m, m.name)}
+                >
+                  {working === m.name ? 'Switching…' : 'Use'}
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+      {externalModels.filter(m => current === m.name && m.runtime !== 'Imperius').map(m => (
         <div className="row" key={m.name}>
           <span className="model-meta">
             <span className="perm-name">{m.name}</span>
@@ -220,15 +248,15 @@ export function Models({
         </div>
       ))}
 
-      {(externalModels.filter(m => current !== m.name).length > 0 || extraChoices.length > 0) && (
+      {(externalModels.filter(m => current !== m.name && !(m.runtime === 'Imperius' && (m.name === 'imperius-local-pisa' || m.name === 'imperius-local-apex'))).length > 0 || extraChoices.length > 0) && (
         <details>
           <summary>
-            More local models ({externalModels.filter(m => current !== m.name).length + extraChoices.length})
+            More local models ({externalModels.filter(m => current !== m.name && !(m.runtime === 'Imperius' && (m.name === 'imperius-local-pisa' || m.name === 'imperius-local-apex'))).length + extraChoices.length})
           </summary>
           <div className="details-body">
             {extraChoices.map(renderChoice)}
             {externalModels
-              .filter(m => current !== m.name)
+              .filter(m => current !== m.name && !(m.runtime === 'Imperius' && (m.name === 'imperius-local-pisa' || m.name === 'imperius-local-apex')))
               .map(m => (
                 <div className="row" key={m.name}>
                   <span className="model-meta">
